@@ -546,6 +546,28 @@ jobs:
           STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
           CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
 
+      - name: Verify production images after pre-deploy hook
+        id: verify-production-after-hook
+        if: steps.pre-deploy-hook.outcome == 'success'
+        env:
+          ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          workload_names="$(jq -er 'keys[]' <<< "$ROLLBACK_STATE")"
+          while IFS= read -r workload_name; do
+            expected_images="$(jq -cS --arg name "$workload_name" '.[$name].containers | sort_by(.name)' <<< "$ROLLBACK_STATE")"
+            current_images="$(cpln workload get "$workload_name" --gvc "$PRODUCTION_APP_NAME" --org "$CPLN_ORG_PRODUCTION" -o json |
+              jq -cS '.spec.containers | map({name, image}) | sort_by(.name)')"
+            if [[ "$current_images" != "$expected_images" ]]; then
+              echo "::error::Production workload '$workload_name' changed during the pre-deploy hook. Rerun promotion and review the new comparison."
+              exit 1
+            fi
+          done <<< "$workload_names"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

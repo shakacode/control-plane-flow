@@ -1245,8 +1245,12 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
         it "runs optional composite hooks at the production mutation and rollback boundaries" do
           names = steps.map { |step| step.fetch("name") }
-          expect(names[names.index("Verify approved promotion snapshot"), 3]).to eq(
-            ["Verify approved promotion snapshot", "Run pre-deploy hook", "Set up Docker Buildx"]
+          expect(names[names.index("Verify approved promotion snapshot"), 4]).to eq(
+            ["Verify approved promotion snapshot", "Run pre-deploy hook",
+             "Verify production images after pre-deploy hook", "Set up Docker Buildx"]
+          )
+          expect(steps.find { |step| step["id"] == "verify-production-after-hook" }).to include(
+            "if" => "steps.pre-deploy-hook.outcome == 'success'"
           )
           expect(names[names.index("Wait for deployment health"), 3]).to eq(
             ["Wait for deployment health", "Run post-deploy hook", "Roll back on failure"]

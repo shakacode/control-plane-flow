@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "json"
 require "open3"
 require "tmpdir"
 require "yaml"
@@ -9,9 +10,13 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
   let(:sha) { "a" * 40 }
   let(:image) { "app:main_#{sha}@sha256:#{'b' * 64}" }
 
-  def verify_snapshot(preview_image:, current_image:, baseline:, production_image:, **env_overrides)
+  def promotion_step(id)
     workflow = YAML.load_file(".github/workflows/cpflow-promote-staging-to-production.yml")
-    step = workflow.dig("jobs", "promote-to-production", "steps").find { |item| item["id"] == "verify-preview" }
+    workflow.dig("jobs", "promote-to-production", "steps").find { |item| item["id"] == id }
+  end
+
+  def verify_snapshot(preview_image:, current_image:, baseline:, production_image:, **env_overrides)
+    step = promotion_step("verify-preview")
     env = { "PREVIEW_IMAGE" => preview_image, "CURRENT_STAGING_IMAGE" => current_image,
             "PREVIEW_PRODUCTION_COMMIT" => baseline, "CURRENT_PRODUCTION_IMAGE" => production_image,
             "PREVIEW_WORKLOAD" => "rails", "CURRENT_PRIMARY_WORKLOAD" => "rails", "BASH_ENV" => "/dev/null" }
@@ -55,6 +60,35 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
 
       expect(status).to be_success, stderr
       expect(File.read(output)).to eq("pinned_staging_image=#{image}\n")
+    end
+  end
+
+  it "stops before the image copy if production images changed during the pre-deploy hook" do
+    Dir.mktmpdir do |directory|
+      cpln = File.join(directory, "cpln")
+      File.write(cpln, <<~'BASH')
+        #!/bin/bash
+        set -e
+        test "$*" = "workload get rails --gvc app --org production -o json"
+        printf '%s\n' "$LIVE_WORKLOAD"
+      BASH
+      File.chmod(0o755, cpln)
+      containers = [{ name: "rails", image: "app:1" }, { name: "sidecar", image: "sidecar:1" }]
+      env = {
+        "PATH" => "#{directory}:#{ENV.fetch('PATH')}",
+        "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
+        "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
+        "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers.reverse })
+      }
+      script = promotion_step("verify-production-after-hook").fetch("run")
+      _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).to be_success, stderr
+
+      containers.last[:image] = "sidecar:2"
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers })
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).not_to be_success
+      expect(stdout).to include("Production workload 'rails' changed during the pre-deploy hook")
     end
   end
 
