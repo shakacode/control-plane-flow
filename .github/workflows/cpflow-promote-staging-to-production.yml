@@ -496,6 +496,11 @@ jobs:
           PREVIEW_PRODUCTION_COMMIT: ${{ needs.preview-promotion.outputs.production_commit }}
           CURRENT_STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
           CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
+          PRE_DEPLOY_HOOK_PRESENT: >-
+            ${{ hashFiles('.github/cpflow-hooks/promote-pre-deploy/action.yml',
+            '.github/cpflow-hooks/promote-pre-deploy/action.yaml') != '' }}
+          CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
+          CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
         shell: bash
         run: |
           set -euo pipefail
@@ -514,6 +519,15 @@ jobs:
             exit 1
           fi
 
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" && "$CURRENT_STAGING_IMAGE" != *@* ]]; then
+            if ! staging_digest="$(CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln image get "$CURRENT_STAGING_IMAGE" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
+              ! [[ "$staging_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Could not pin the staging image before the pre-deploy hook."
+              exit 1
+            fi
+            printf 'pinned_staging_image=%s@%s\n' "$CURRENT_STAGING_IMAGE" "$staging_digest" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run pre-deploy hook
         id: pre-deploy-hook
         if: >-
@@ -529,7 +543,7 @@ jobs:
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
           PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
-          STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
+          STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
           CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
 
       - name: Set up Docker Buildx
@@ -543,7 +557,7 @@ jobs:
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
-          STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
+          STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
         shell: bash
         run: |
           set -euo pipefail
@@ -721,7 +735,7 @@ jobs:
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
           PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
-          STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
+          STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
           CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
           PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
           STAGING_COMMIT: ${{ steps.copy-image.outputs.staging_commit }}

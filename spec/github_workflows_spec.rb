@@ -1266,7 +1266,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             "PRODUCTION_APP_NAME" => "${{ vars.PRODUCTION_APP_NAME }}",
             "WORKLOAD_NAMES" => "${{ steps.workloads.outputs.names }}",
             "PRIMARY_WORKLOAD" => "${{ steps.workloads.outputs.primary }}",
-            "STAGING_IMAGE" => "${{ steps.staging-image.outputs.image }}",
+            "STAGING_IMAGE" =>
+              "${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}",
             "CURRENT_PRODUCTION_IMAGE" => "${{ steps.capture-current.outputs.current_image }}"
           }
           %w[pre-deploy post-deploy].each do |hook|
@@ -1287,6 +1288,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               "env" => expected_env
             )
           end
+          copy_image = steps.find { |step| step["id"] == "copy-image" }
+          expect(copy_image.dig("env", "STAGING_IMAGE")).to eq(common_env.fetch("STAGING_IMAGE"))
         end
 
         { "success" => "deployment successful", "failure" => "deployment failed" }.each do |status, message|

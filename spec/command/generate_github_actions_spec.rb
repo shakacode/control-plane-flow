@@ -2004,7 +2004,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include('selected_workload="${PRIMARY_WORKLOAD}"')
       expect(contents).not_to include('selected_workload="${PRIMARY_WORKLOAD:-}"')
       expect(contents).to include("staging_image=\"${staging_image_ref##*/image/}\"")
-      expect(contents).to include("STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}")
+      expect(contents).to include("CURRENT_STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}")
       expect(contents).to include(
         'staging_org="$(sanitize_control_plane_name "CPLN_ORG_STAGING" ' \
         '"${CPLN_ORG_STAGING}")"'

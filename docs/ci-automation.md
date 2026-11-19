@@ -470,6 +470,11 @@ tag in `app:N_sha` form), `STAGING_COMMIT` (the full promoted commit SHA), and
 `PRODUCTION_ENDPOINT` (the URL reported by the health check). These names form
 the hook contract. Future versions may add variables.
 
+With a pre-deploy hook, promotion resolves a tag-only staging image to its
+digest before running the hook. The hooks and the image copy use that same
+pinned reference. If the registry cannot supply the digest, promotion stops
+before the hook runs.
+
 `cpln` and `cpflow` are on `PATH`. The setup step exports the production token as
 `CPLN_TOKEN`, which is available to hooks and to actions they call. For staging
 calls, run `CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln …`. The checkout disables
@@ -903,16 +908,19 @@ same source in its own `.cpflow` checkout.
 
 ### Where the actions run from
 
-The actions that receive `CPLN_TOKEN_STAGING` come from
-`shakacode/control-plane-flow` at the commit the calling wrapper pins. For a
-reusable workflow that is `job.workflow_sha`; for production promotion it is the
-`ref:` of the `Checkout control-plane-flow actions` step.
+The shared cpflow actions that receive `CPLN_TOKEN_STAGING` come from
+`shakacode/control-plane-flow` at the commit the calling wrapper pins. A reusable
+workflow uses `job.workflow_sha`. Production promotion uses the ref of the
+`Checkout control-plane-flow actions` step. Promotion hooks receive the staging
+token and inherit the production token from the job. They run from the approved
+app ref, so review the app's hook code and the actions it calls as part of a
+promotion change.
 
 A same-repository pull request can change the wrapper, including its pinned
 ref, and the application code and `.controlplane/` configuration that the
-deployment builds. It cannot change the action code without changing that pin,
-so reviewing the pin reviews the actions. The review-app jobs check out caller
-files only under `app/`, and never at the workspace root.
+deployment builds. Review the pin to see which shared cpflow actions will run.
+The review-app jobs check out caller files only under `app/`, outside the
+workspace root.
 
 cpflow 6.0.0 instead ran copies of the actions from the caller repository at
 the triggering revision. See
