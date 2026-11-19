@@ -684,7 +684,10 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     {
       "an unrecognized hook directory" => ["promote-smoke-test", nil],
       "a missing hook manifest" => ["promote-pre-deploy", nil],
-      "a malformed hook manifest" => ["promote-post-deploy", "name: [unclosed\n"]
+      "a malformed hook manifest" => ["promote-post-deploy", "name: [unclosed\n"],
+      "an incomplete composite manifest" => [
+        "promote-pre-deploy", "name: Hook\ndescription: Check production\nruns:\n  using: composite\n"
+      ]
     }.each do |label, (name, contents)|
       it "rejects #{label}" do
         hook = playground.join(".github/cpflow-hooks", name)

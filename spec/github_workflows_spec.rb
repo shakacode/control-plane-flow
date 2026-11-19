@@ -1283,7 +1283,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             expect(step).to include(
               "uses" => "./#{directory}",
               "if" => "hashFiles('#{directory}/action.yml', '#{directory}/action.yaml') != ''",
-              "timeout-minutes" => "${{ fromJSON(vars.PROMOTION_HOOK_TIMEOUT_MINUTES || '10') }}",
+              "timeout-minutes" => 10,
               "env" => expected_env
             )
           end

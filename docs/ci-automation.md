@@ -449,11 +449,10 @@ use. The workflow skips a hook when its manifest is absent.
 | `.github/cpflow-hooks/promote-pre-deploy/` | After verifying the approved snapshot and before setting up Buildx or copying the image | Promotion stops before cpflow changes production. |
 | `.github/cpflow-hooks/promote-post-deploy/` | After the deployment health check succeeds | Promotion reports failure, skips release creation, and attempts rollback if deployment started and rollback state was captured. |
 
-Each hook step has a 10-minute timeout by default. Set the repository variable
-`PROMOTION_HOOK_TIMEOUT_MINUTES` to a positive integer to change the timeout for
-both hooks. A step timeout fails the hook. Keep hooks short enough for the
-45-minute job limit to leave time for rollback. Use `continue-on-error: true`
-on a hook's internal step for best-effort work such as a notification.
+Each hook step has a 10-minute timeout. A step timeout fails the hook. The
+45-minute job limit still applies, so keep hooks short enough to leave time
+for rollback. Use `continue-on-error: true` on a hook's internal step for
+best-effort work such as a notification.
 
 Both hooks receive these environment variables.
 
@@ -482,8 +481,9 @@ deployment refs and consider CODEOWNERS for `.github/cpflow-hooks/`. SHA-pin
 actions used by hooks and apply your workflow allowlist. Keep tokens and
 values derived from them out of hook output.
 
-For an existing workflow, run
-`cpflow update-github-actions --workflows cpflow-promote-staging-to-production.yml`
+To upgrade an existing workflow, prepare any older validator for replacement
+as described in [Preserving downstream validation](#preserving-downstream-validation).
+Run `cpflow update-github-actions --workflows cpflow-promote-staging-to-production.yml`
 and review the generated workflow diff. Generation and updates leave hook files
 in place. Use `bin/test-cpflow-github-flow` to check hook directory names and
 manifests before promotion.

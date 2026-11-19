@@ -539,7 +539,7 @@ jobs:
           hashFiles('.github/cpflow-hooks/promote-pre-deploy/action.yml',
           '.github/cpflow-hooks/promote-pre-deploy/action.yaml') != ''
         uses: ./.github/cpflow-hooks/promote-pre-deploy
-        timeout-minutes: ${{ fromJSON(vars.PROMOTION_HOOK_TIMEOUT_MINUTES || '10') }}
+        timeout-minutes: 10
         env:
           CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
           CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
@@ -731,7 +731,7 @@ jobs:
           hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
           '.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''
         uses: ./.github/cpflow-hooks/promote-post-deploy
-        timeout-minutes: ${{ fromJSON(vars.PROMOTION_HOOK_TIMEOUT_MINUTES || '10') }}
+        timeout-minutes: 10
         env:
           CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
           CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}

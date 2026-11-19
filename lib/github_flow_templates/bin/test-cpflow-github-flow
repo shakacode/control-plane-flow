@@ -40,8 +40,8 @@ if File.exist?(hook_root) || File.symlink?(hook_root)
       abort "#{path} is not valid YAML: #{e.message}"
     end
     runs = manifest["runs"] if manifest.is_a?(Hash)
-    unless runs.is_a?(Hash) && runs["using"] == "composite"
-      abort "#{path} must define a composite action"
+    unless runs.is_a?(Hash) && runs["using"] == "composite" && runs["steps"].is_a?(Array) && !runs["steps"].empty?
+      abort "#{path} must define a composite action with at least one step"
     end
     hook_manifests << path
   end
