@@ -514,6 +514,24 @@ jobs:
             exit 1
           fi
 
+      - name: Run pre-deploy hook
+        id: pre-deploy-hook
+        if: >-
+          hashFiles('.github/cpflow-hooks/promote-pre-deploy/action.yml',
+          '.github/cpflow-hooks/promote-pre-deploy/action.yaml') != ''
+        uses: ./.github/cpflow-hooks/promote-pre-deploy
+        timeout-minutes: ${{ fromJSON(vars.PROMOTION_HOOK_TIMEOUT_MINUTES || '10') }}
+        env:
+          CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
+          CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          STAGING_APP_NAME: ${{ vars.STAGING_APP_NAME }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
+          PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
+          STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
+          CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -688,6 +706,27 @@ jobs:
           interval_seconds: ${{ env.HEALTH_CHECK_INTERVAL }}
           accepted_statuses: ${{ env.HEALTH_CHECK_ACCEPTED_STATUSES }}
 
+      - name: Run post-deploy hook
+        id: post-deploy-hook
+        if: >-
+          hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
+          '.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''
+        uses: ./.github/cpflow-hooks/promote-post-deploy
+        timeout-minutes: ${{ fromJSON(vars.PROMOTION_HOOK_TIMEOUT_MINUTES || '10') }}
+        env:
+          CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
+          CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          STAGING_APP_NAME: ${{ vars.STAGING_APP_NAME }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
+          PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
+          STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
+          CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
+          PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
+          STAGING_COMMIT: ${{ steps.copy-image.outputs.staging_commit }}
+          PRODUCTION_ENDPOINT: ${{ steps.health-check.outputs.endpoint }}
+
       - name: Roll back on failure
         if: >-
           failure() &&
@@ -828,6 +867,7 @@ jobs:
       - name: Promotion summary
         if: always()
         env:
+          JOB_STATUS: ${{ job.status }}
           HEALTHY: ${{ steps.health-check.outputs.healthy }}
           PREVIOUS_IMAGE: ${{ steps.capture-current.outputs.current_image }}
           PREVIOUS_VERSION: ${{ steps.capture-current.outputs.current_version }}
@@ -837,17 +877,15 @@ jobs:
           {
             echo "## Promotion Summary"
             echo
-            if [[ "${HEALTHY}" == "true" ]]; then
+            if [[ "${JOB_STATUS}" == "success" && "${HEALTHY}" == "true" ]]; then
               echo "✅ Status: deployment successful"
-              deployed_image="${COPIED_IMAGE}"
+              echo "Deployed image: \`${COPIED_IMAGE}\`"
             else
               echo "❌ Status: deployment failed"
-              deployed_image="${PREVIOUS_IMAGE}"
             fi
             echo
             echo "Previous image: \`${PREVIOUS_IMAGE}\`"
             echo "Previous version: ${PREVIOUS_VERSION}"
-            echo "Deployed image: \`${deployed_image}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   create-github-release:

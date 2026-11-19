@@ -438,6 +438,56 @@ apps:
 Then reference `cpln://secret/{{SHARED_SECRET_DATABASE}}.DATABASE_URL` from the
 workload template.
 
+### Promotion hooks
+
+Add optional composite actions to the app repository to run app-specific checks
+and notifications. Put one `action.yml` or `action.yaml` in each hook directory you
+use. The workflow skips a hook when its manifest is absent.
+
+| Directory | When it runs | If the hook fails |
+| --- | --- | --- |
+| `.github/cpflow-hooks/promote-pre-deploy/` | After verifying the approved snapshot and before setting up Buildx or copying the image | Promotion stops before cpflow changes production. |
+| `.github/cpflow-hooks/promote-post-deploy/` | After the deployment health check succeeds | Promotion reports failure, skips release creation, and attempts rollback if deployment started and rollback state was captured. |
+
+Each hook step has a 10-minute timeout by default. Set the repository variable
+`PROMOTION_HOOK_TIMEOUT_MINUTES` to a positive integer to change the timeout for
+both hooks. A step timeout fails the hook. Keep hooks short enough for the
+45-minute job limit to leave time for rollback. Use `continue-on-error: true`
+on a hook's internal step for best-effort work such as a notification.
+
+Both hooks receive these environment variables.
+
+| Variable | Value |
+| --- | --- |
+| `CPLN_TOKEN_STAGING` | Staging Control Plane token |
+| `CPLN_ORG_STAGING`, `CPLN_ORG_PRODUCTION` | Normalized Control Plane organization names |
+| `STAGING_APP_NAME`, `PRODUCTION_APP_NAME` | Staging and production app names |
+| `WORKLOAD_NAMES`, `PRIMARY_WORKLOAD` | Comma-separated workload names and the primary workload name |
+| `STAGING_IMAGE` | Staging image in `name:tag[@digest]` form |
+| `CURRENT_PRODUCTION_IMAGE` | Raw production workload image reference captured before deployment |
+
+The post-deploy hook also receives `PRODUCTION_IMAGE` (the new production image
+tag in `app:N_sha` form), `STAGING_COMMIT` (the full promoted commit SHA), and
+`PRODUCTION_ENDPOINT` (the URL reported by the health check). These names form
+the hook contract. Future versions may add variables.
+
+`cpln` and `cpflow` are on `PATH`. The setup step exports the production token as
+`CPLN_TOKEN`, which is available to hooks and to actions they call. For staging
+calls, run `CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln …`. The checkout disables
+credential persistence, and the promotion job has `contents: read` permissions.
+
+Hooks run as production deploy code after the Environment approval and come
+from the dispatched app ref. Restrict the production Environment to protected
+deployment refs and consider CODEOWNERS for `.github/cpflow-hooks/`. SHA-pin
+actions used by hooks and apply your workflow allowlist. Keep tokens and
+values derived from them out of hook output.
+
+For an existing workflow, run
+`cpflow update-github-actions --workflows cpflow-promote-staging-to-production.yml`
+and review the generated workflow diff. Generation and updates leave hook files
+in place. Use `bin/test-cpflow-github-flow` to check hook directory names and
+manifests before promotion.
+
 ### Production Promotion Safety
 
 `CPLN_TOKEN_PRODUCTION` can change live production workloads, images, releases,

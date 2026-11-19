@@ -3,6 +3,7 @@
 require "spec_helper"
 require "json"
 require "open3"
+require "tmpdir"
 require "yaml"
 
 RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/DescribeClass
@@ -1227,15 +1228,92 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       "generated" => ["lib/github_flow_templates/.github/workflows/cpflow-promote-staging-to-production.yml",
                       "production"]
     }.each do |kind, (path, environment_name)|
-      it "reports the healthy production endpoint as the #{kind} deployment URL" do
-        job = YAML.safe_load_file(File.expand_path("../#{path}", __dir__), aliases: true)
-                  .fetch("jobs").fetch("promote-to-production")
+      context "with the #{kind} workflow" do
+        let(:job) do
+          YAML.safe_load_file(File.expand_path("../#{path}", __dir__), aliases: true)
+              .fetch("jobs").fetch("promote-to-production")
+        end
+        let(:steps) { job.fetch("steps") }
 
-        expect(job.fetch("environment")).to eq(
-          "name" => environment_name,
-          "url" => "${{ steps.health-check.outputs.endpoint }}"
-        )
-        expect(job.fetch("steps").map { |step| step["id"] }).to include("health-check")
+        it "reports the healthy production endpoint as the deployment URL" do
+          expect(job.fetch("environment")).to eq(
+            "name" => environment_name,
+            "url" => "${{ steps.health-check.outputs.endpoint }}"
+          )
+          expect(steps.map { |step| step["id"] }).to include("health-check")
+        end
+
+        it "runs optional composite hooks at the production mutation and rollback boundaries" do
+          names = steps.map { |step| step.fetch("name") }
+          expect(names[names.index("Verify approved promotion snapshot"), 3]).to eq(
+            ["Verify approved promotion snapshot", "Run pre-deploy hook", "Set up Docker Buildx"]
+          )
+          expect(names[names.index("Wait for deployment health"), 3]).to eq(
+            ["Wait for deployment health", "Run post-deploy hook", "Roll back on failure"]
+          )
+          expect(steps.find { |step| step["name"] == "Roll back on failure" }.fetch("if")).to include(
+            "failure()", "steps.deploy-production.outputs.deployment_started == 'true'",
+            "steps.capture-current.outputs.rollback_state != ''"
+          )
+        end
+
+        it "passes the documented inputs and guards each hook on both manifest spellings" do
+          common_env = {
+            "CPLN_TOKEN_STAGING" => "${{ secrets.CPLN_TOKEN_STAGING }}",
+            "CPLN_ORG_STAGING" => "${{ steps.cpln-orgs.outputs.staging }}",
+            "CPLN_ORG_PRODUCTION" => "${{ steps.cpln-orgs.outputs.production }}",
+            "STAGING_APP_NAME" => "${{ vars.STAGING_APP_NAME }}",
+            "PRODUCTION_APP_NAME" => "${{ vars.PRODUCTION_APP_NAME }}",
+            "WORKLOAD_NAMES" => "${{ steps.workloads.outputs.names }}",
+            "PRIMARY_WORKLOAD" => "${{ steps.workloads.outputs.primary }}",
+            "STAGING_IMAGE" => "${{ steps.staging-image.outputs.image }}",
+            "CURRENT_PRODUCTION_IMAGE" => "${{ steps.capture-current.outputs.current_image }}"
+          }
+          %w[pre-deploy post-deploy].each do |hook|
+            step = steps.find { |entry| entry["id"] == "#{hook}-hook" }
+            directory = ".github/cpflow-hooks/promote-#{hook}"
+            expected_env = common_env
+            if hook == "post-deploy"
+              expected_env = common_env.merge(
+                "PRODUCTION_IMAGE" => "${{ steps.copy-image.outputs.image }}",
+                "STAGING_COMMIT" => "${{ steps.copy-image.outputs.staging_commit }}",
+                "PRODUCTION_ENDPOINT" => "${{ steps.health-check.outputs.endpoint }}"
+              )
+            end
+            expect(step).to include(
+              "uses" => "./#{directory}",
+              "if" => "hashFiles('#{directory}/action.yml', '#{directory}/action.yaml') != ''",
+              "timeout-minutes" => "${{ fromJSON(vars.PROMOTION_HOOK_TIMEOUT_MINUTES || '10') }}",
+              "env" => expected_env
+            )
+          end
+        end
+
+        { "success" => "deployment successful", "failure" => "deployment failed" }.each do |status, message|
+          it "reports #{message} after the health check when the job status is #{status}" do
+            summary = steps.find { |step| step["name"] == "Promotion summary" }
+            Dir.mktmpdir do |directory|
+              summary_path = File.join(directory, "summary.md")
+              env = {
+                "GITHUB_STEP_SUMMARY" => summary_path, "HEALTHY" => "true", "PREVIOUS_IMAGE" => "previous:1",
+                "PREVIOUS_VERSION" => "1", "COPIED_IMAGE" => "copied:2", "JOB_STATUS" => status
+              }
+              _stdout, stderr, result = Open3.capture3(env, "bash", "-c", summary.fetch("run"))
+
+              expect(result).to be_success, stderr
+              contents = File.read(summary_path)
+              expect(contents).to include(message)
+              if status == "success"
+                expect(contents).to include("Deployed image: `copied:2`")
+              else
+                expect(contents).not_to include("Deployed image:")
+              end
+              expect(summary.fetch("env")).to include(
+                "JOB_STATUS" => "${{ job.status }}", "COPIED_IMAGE" => "${{ steps.copy-image.outputs.image }}"
+              )
+            end
+          end
+        end
       end
     end
   end

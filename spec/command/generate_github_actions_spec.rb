@@ -296,9 +296,10 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     end
 
     # Issue #510: downstream repositories carry only wrappers and one pinned ref.
-    it "does not copy cpflow composite actions into the caller repository" do
+    it "does not populate app-owned hooks or copy cpflow actions into the caller repository" do
       expect(described_class.generated_files.grep(%r{\A\.github/actions/})).to eq([])
       expect(playground.join(".github/actions")).not_to exist
+      expect(playground.join(".github/cpflow-hooks")).not_to exist
     end
 
     it "loads cpflow actions from the pinned .cpflow checkout" do
@@ -312,6 +313,12 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         YAML.load_file(path, aliases: true).fetch("jobs").each do |job_name, job|
           steps = Array(job["steps"])
           local_actions = steps.each_index.select { |index| steps[index]["uses"]&.start_with?("./") }
+          if File.basename(path) == "cpflow-promote-staging-to-production.yml" && job_name == "promote-to-production"
+            local_actions.reject! do |index|
+              %w[./.github/cpflow-hooks/promote-pre-deploy ./.github/cpflow-hooks/promote-post-deploy]
+                .include?(steps[index]["uses"])
+            end
+          end
           next if local_actions.empty?
 
           checked_jobs += 1
@@ -623,6 +630,72 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
 
         expect(status).not_to be_success
         expect(stderr).to include("Custom validator must be an executable file")
+      end
+    end
+
+    it "preserves caller-owned promotion hooks when generating and updating promotion" do
+      hook_root = playground.join(".github/cpflow-hooks")
+      hooks = {
+        hook_root.join("promote-pre-deploy/action.yml") => "name: Pre-deploy\n",
+        hook_root.join("promote-post-deploy/action.yaml") => "name: Post-deploy\n"
+      }
+      hooks.each do |path, contents|
+        FileUtils.mkdir_p(path.dirname)
+        path.write(contents)
+      end
+
+      inside_dir(playground) do
+        run_cpflow_command!("generate-github-actions", "--force")
+        expect(hooks.keys.to_h { |path| [path, path.read] }).to eq(hooks)
+
+        run_cpflow_command!("update-github-actions", "--workflows", "cpflow-promote-staging-to-production.yml")
+      end
+
+      files = Dir.glob(hook_root.join("**/*")).select { |path| File.file?(path) }
+      expect(files).to match_array(hooks.keys.map(&:to_s))
+      expect(hooks.keys.to_h { |path| [path, path.read] }).to eq(hooks)
+    end
+
+    it "validates both supported promotion hook manifest names" do
+      %w[promote-pre-deploy/action.yml promote-post-deploy/action.yaml].each do |relative_path|
+        path = playground.join(".github/cpflow-hooks", relative_path)
+        FileUtils.mkdir_p(path.dirname)
+        path.write(<<~YAML)
+          name: Production check
+          description: Run a production check
+          runs:
+            using: composite
+            steps:
+              - shell: bash
+                run: "true"
+        YAML
+      end
+
+      with_stubbed_actionlint do |env|
+        stdout, stderr, status = Open3.capture3(env, test_cpflow_flow_path.to_s, "/usr/bin/true")
+        expect(status).to be_success, "#{stdout}\n#{stderr}"
+        expect(stdout).to include(
+          "parsed .github/cpflow-hooks/promote-pre-deploy/action.yml",
+          "parsed .github/cpflow-hooks/promote-post-deploy/action.yaml"
+        )
+      end
+    end
+
+    {
+      "an unrecognized hook directory" => ["promote-smoke-test", nil],
+      "a missing hook manifest" => ["promote-pre-deploy", nil],
+      "a malformed hook manifest" => ["promote-post-deploy", "name: [unclosed\n"]
+    }.each do |label, (name, contents)|
+      it "rejects #{label}" do
+        hook = playground.join(".github/cpflow-hooks", name)
+        FileUtils.mkdir_p(hook)
+        hook.join("action.yml").write(contents) if contents
+
+        with_stubbed_actionlint do |env|
+          _stdout, stderr, status = Open3.capture3(env, test_cpflow_flow_path.to_s, "/usr/bin/true")
+          expect(status).not_to be_success
+          expect(stderr).to include(".github/cpflow-hooks/#{name}")
+        end
       end
     end
 
@@ -1988,9 +2061,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       )
       expect(contents).to include('echo "image=${production_image}" >> "$GITHUB_OUTPUT"')
       expect(wrapper).to include('--target "${STAGING_COMMIT}"')
-      expect(contents).to include("COPIED_IMAGE: ${{ steps.copy-image.outputs.image }}")
-      expect(contents).to include('deployed_image="${COPIED_IMAGE}"')
-      expect(contents).to include('deployed_image="${PREVIOUS_IMAGE}"')
       expect(contents).to include("Image copy attempt ${attempt}/${copy_image_attempts} failed")
       expect(contents).to include("no attempts remain")
       expect(contents).to include("workload_name: ${{ steps.workloads.outputs.primary }}")
