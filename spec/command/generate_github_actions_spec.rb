@@ -668,6 +668,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
             steps:
               - shell: bash
                 run: "true"
+              - uses: ./.github/actions/example-check
         YAML
       end
 
@@ -687,6 +688,9 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       "a malformed hook manifest" => ["promote-post-deploy", "name: [unclosed\n"],
       "an incomplete composite manifest" => [
         "promote-pre-deploy", "name: Hook\ndescription: Check production\nruns:\n  using: composite\n"
+      ],
+      "an empty composite step" => [
+        "promote-post-deploy", "name: Hook\ndescription: Check production\nruns:\n  using: composite\n  steps: [{}]\n"
       ]
     }.each do |label, (name, contents)|
       it "rejects #{label}" do
