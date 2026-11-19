@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "digest"
+require "fileutils"
 require "json"
 require "open3"
 require "tmpdir"
@@ -65,6 +67,9 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
 
   it "stops before the image copy if production images changed during the pre-deploy hook" do
     Dir.mktmpdir do |directory|
+      config_path = File.join(directory, ".controlplane/controlplane.yml")
+      FileUtils.mkdir_p(File.dirname(config_path))
+      File.write(config_path, "apps: {}\n")
       cpln = File.join(directory, "cpln")
       File.write(cpln, <<~'BASH')
         #!/bin/bash
@@ -77,18 +82,24 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       env = {
         "PATH" => "#{directory}:#{ENV.fetch('PATH')}",
         "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
+        "CONFIG_FILE_PATH" => nil, "DEPLOY_CONFIG_SHA256" => Digest::SHA256.file(config_path).hexdigest,
         "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
         "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers.reverse })
       }
       script = promotion_step("verify-production-after-hook").fetch("run")
-      _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
+      _, stderr, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).to be_success, stderr
 
       containers.last[:image] = "sidecar:2"
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers })
-      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).not_to be_success
       expect(stdout).to include("Production workload 'rails' changed during the pre-deploy hook")
+
+      File.write(config_path, "apps: {app: {app_workloads: [rails, worker]}}\n")
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
+      expect(status).not_to be_success
+      expect(stdout).to include("The pre-deploy hook changed the deployment configuration.")
     end
   end
 

@@ -245,11 +245,13 @@ jobs:
           set -euo pipefail
 
           ruby - "${PRODUCTION_APP_NAME}" "${PRIMARY_WORKLOAD}" >> "$GITHUB_OUTPUT" <<'RUBY'
+          require "digest"
           require "yaml"
 
           app = ARGV.fetch(0)
           requested_primary = ARGV.fetch(1, "").to_s.strip
-          data = YAML.safe_load(File.read(".controlplane/controlplane.yml"), aliases: true)
+          config = File.read(".controlplane/controlplane.yml")
+          data = YAML.safe_load(config, aliases: true)
           apps = data["apps"] || {}
           app_config = apps[app]
 
@@ -282,6 +284,7 @@ jobs:
 
           puts "names=#{workloads.join(',')}"
           puts "primary=#{primary}"
+          puts "config_sha256=#{Digest::SHA256.hexdigest(config)}"
           RUBY
 
       - name: Detect release phase support
@@ -550,12 +553,19 @@ jobs:
         id: verify-production-after-hook
         if: steps.pre-deploy-hook.outcome == 'success'
         env:
+          DEPLOY_CONFIG_SHA256: ${{ steps.workloads.outputs.config_sha256 }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
         shell: bash
         run: |
           set -euo pipefail
+
+          config_sha256="$(ruby -rdigest -e 'puts Digest::SHA256.file(".controlplane/controlplane.yml").hexdigest')"
+          if [[ -n "${CONFIG_FILE_PATH+x}" || "$config_sha256" != "$DEPLOY_CONFIG_SHA256" ]]; then
+            echo "::error::The pre-deploy hook changed the deployment configuration. Keep .controlplane/controlplane.yml and CONFIG_FILE_PATH unchanged."
+            exit 1
+          fi
 
           workload_names="$(jq -er 'keys[]' <<< "$ROLLBACK_STATE")"
           while IFS= read -r workload_name; do
