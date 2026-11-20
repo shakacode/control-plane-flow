@@ -138,6 +138,34 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
     end
   end
 
+  it "checks that the healthy primary workload uses the promoted image before running a post-deploy hook" do
+    Dir.mktmpdir do |directory|
+      cpln = File.join(directory, "cpln")
+      File.write(cpln, <<~BASH)
+        #!/bin/bash
+        set -e
+        test "$*" = "workload get rails --gvc app --org production -o json"
+        printf '%s\n' "$LIVE_WORKLOAD"
+      BASH
+      File.chmod(0o755, cpln)
+      env = {
+        "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
+        "CPLN_ORG_PRODUCTION" => "production", "PRODUCTION_APP_NAME" => "app",
+        "PRIMARY_WORKLOAD" => "rails", "PRODUCTION_IMAGE" => "app:2"
+      }
+      script = promotion_step("verify-post-deploy-image").fetch("run")
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: [{ image: "old-primary:1" }] })
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).not_to be_success
+      expect(stdout).to include("The primary production workload 'rails' is not using the promoted image")
+
+      containers = [{ image: "sidecar:1" }, { image: "/org/production/image/app:2@sha256:#{'a' * 64}" }]
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers })
+      _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).to be_success, stderr
+    end
+  end
+
   it "stops when the release record does not describe live production" do
     stdout, _, status = verify_snapshot(preview_image: image, current_image: image, baseline: sha,
                                         production_image: "app:v1_#{'d' * 40}")

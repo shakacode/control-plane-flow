@@ -1252,8 +1252,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           expect(steps.find { |step| step["id"] == "verify-production-after-hook" }).to include(
             "if" => "steps.pre-deploy-hook.outcome == 'success'"
           )
-          expect(names[names.index("Wait for deployment health"), 3]).to eq(
-            ["Wait for deployment health", "Run post-deploy hook", "Roll back on failure"]
+          expect(names[names.index("Wait for deployment health"), 4]).to eq(
+            ["Wait for deployment health", "Verify promoted image on the primary workload",
+             "Run post-deploy hook", "Roll back on failure"]
           )
           expect(steps.find { |step| step["name"] == "Roll back on failure" }.fetch("if")).to include(
             "failure()", "steps.deploy-production.outputs.deployment_started == 'true'",
@@ -1305,7 +1306,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         it "explicitly authenticates production steps after hooks can change the inherited environment" do
           [
             "Verify production images after pre-deploy hook", "Deploy image to production",
-            "Wait for deployment health",
+            "Wait for deployment health", "Verify promoted image on the primary workload",
             "Roll back on failure", "Wait for rollback readiness"
           ].each do |name|
             step = steps.find { |entry| entry["name"] == name }

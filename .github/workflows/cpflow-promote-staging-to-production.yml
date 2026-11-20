@@ -765,6 +765,38 @@ jobs:
           interval_seconds: ${{ env.HEALTH_CHECK_INTERVAL }}
           accepted_statuses: ${{ env.HEALTH_CHECK_ACCEPTED_STATUSES }}
 
+      - name: Verify promoted image on the primary workload
+        id: verify-post-deploy-image
+        if: >-
+          hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
+          '.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
+          PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          primary_images="$(cpln workload get "$PRIMARY_WORKLOAD" --gvc "$PRODUCTION_APP_NAME" --org "$CPLN_ORG_PRODUCTION" -o json |
+            jq -r '.spec.containers[].image // empty')"
+          primary_app_image=""
+          while IFS= read -r image; do
+            image="${image#"/org/${CPLN_ORG_PRODUCTION}/image/"}"
+            image="${image#"${CPLN_ORG_PRODUCTION}.registry.cpln.io/"}"
+            if [[ "$image" == "$PRODUCTION_APP_NAME:"* || "$image" == "$PRODUCTION_APP_NAME@"* ]]; then
+              primary_app_image="${image%%@*}"
+              break
+            fi
+          done <<< "$primary_images"
+
+          if [[ -z "$PRODUCTION_IMAGE" || "$primary_app_image" != "$PRODUCTION_IMAGE" ]]; then
+            echo "::error::The primary production workload '$PRIMARY_WORKLOAD' is not using the promoted image."
+            exit 1
+          fi
+
       - name: Run post-deploy hook
         id: post-deploy-hook
         if: >-
