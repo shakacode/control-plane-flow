@@ -1263,6 +1263,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
         it "passes the documented inputs and guards each hook on both manifest spellings" do
           common_env = {
+            "CPLN_TOKEN" => "${{ secrets.CPLN_TOKEN_PRODUCTION }}",
             "CPLN_TOKEN_STAGING" => "${{ secrets.CPLN_TOKEN_STAGING }}",
             "CPLN_ORG_STAGING" => "${{ steps.cpln-orgs.outputs.staging }}",
             "CPLN_ORG_PRODUCTION" => "${{ steps.cpln-orgs.outputs.production }}",
@@ -1294,6 +1295,19 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           end
           copy_image = steps.find { |step| step["id"] == "copy-image" }
           expect(copy_image.dig("env", "STAGING_IMAGE")).to eq(common_env.fetch("STAGING_IMAGE"))
+        end
+
+        it "explicitly authenticates production steps after hooks can change the inherited environment" do
+          [
+            "Verify production images after pre-deploy hook", "Deploy image to production",
+            "Wait for deployment health",
+            "Roll back on failure", "Wait for rollback readiness"
+          ].each do |name|
+            step = steps.find { |entry| entry["name"] == name }
+            expect(step.fetch("env")).to include("CPLN_TOKEN" => "${{ secrets.CPLN_TOKEN_PRODUCTION }}")
+          end
+          copy = steps.find { |entry| entry["id"] == "copy-image" }
+          expect(copy.fetch("run")).to include('CPLN_TOKEN="${CPLN_TOKEN_PRODUCTION}" cpln image query')
         end
 
         { "success" => "deployment successful", "failure" => "deployment failed" }.each do |status, message|

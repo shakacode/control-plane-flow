@@ -38,7 +38,7 @@ RSpec.describe "CI automation documentation" do # rubocop:disable RSpec/Describe
       "at the commit the calling wrapper pins."
     )
     expect(normalized_documentation).to include(
-      "Promotion hooks receive the staging token and inherit the production token from the job. " \
+      "Promotion hooks receive the staging token and use the production token as `CPLN_TOKEN`. " \
       "They run from the approved app ref"
     )
     expect(normalized_documentation).to include("### Removing cpflow 6.0.0 action copies")

@@ -479,10 +479,11 @@ was captured stops promotion before the image copy. A pre-deploy hook must also
 leave `.controlplane/controlplane.yml` unchanged and `CONFIG_FILE_PATH` unset so
 deployment and rollback cover the same workloads.
 
-`cpln` and `cpflow` are on `PATH`. The setup step exports the production token as
-`CPLN_TOKEN`, which is available to hooks and to actions they call. For staging
-calls, run `CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln …`. The checkout disables
-credential persistence, and the promotion job has `contents: read` permissions.
+`cpln` and `cpflow` are on `PATH`. Each hook receives the production token as
+`CPLN_TOKEN`, which is available to actions it calls. The deployment and
+rollback steps explicitly use the production token. For staging calls, run
+`CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln …`. The checkout disables credential
+persistence, and the promotion job has `contents: read` permissions.
 
 Hooks run as production deploy code after the Environment approval and come
 from the dispatched app ref. Restrict the production Environment to protected
@@ -916,7 +917,7 @@ The shared cpflow actions that receive `CPLN_TOKEN_STAGING` come from
 `shakacode/control-plane-flow` at the commit the calling wrapper pins. A reusable
 workflow uses `job.workflow_sha`. Production promotion uses the ref of the
 `Checkout control-plane-flow actions` step. Promotion hooks receive the staging
-token and inherit the production token from the job. They run from the approved
+token and use the production token as `CPLN_TOKEN`. They run from the approved
 app ref, so review the app's hook code and the actions it calls as part of a
 promotion change.
 
