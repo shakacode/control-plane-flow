@@ -502,6 +502,10 @@ jobs:
           PRE_DEPLOY_HOOK_PRESENT: >-
             ${{ hashFiles('.github/cpflow-hooks/promote-pre-deploy/action.yml',
             '.github/cpflow-hooks/promote-pre-deploy/action.yaml') != '' }}
+          POST_DEPLOY_HOOK_HASHES: >-
+            ${{ format('{0}:{1}',
+            hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml'),
+            hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yaml')) }}
           CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
           CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
         shell: bash
@@ -521,6 +525,8 @@ jobs:
             echo "::error::Live production does not match its recorded release. Reconcile the production release record, then rerun promotion."
             exit 1
           fi
+
+          printf 'post_deploy_hook_hashes=%s\n' "$POST_DEPLOY_HOOK_HASHES" >> "$GITHUB_OUTPUT"
 
           if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" && "$CURRENT_STAGING_IMAGE" != *@* ]]; then
             if ! staging_digest="$(CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln image get "$CURRENT_STAGING_IMAGE" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
@@ -556,12 +562,22 @@ jobs:
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           DEPLOY_CONFIG_SHA256: ${{ steps.workloads.outputs.config_sha256 }}
+          APPROVED_POST_DEPLOY_HOOK_HASHES: ${{ steps.verify-preview.outputs.post_deploy_hook_hashes }}
+          POST_DEPLOY_HOOK_HASHES: >-
+            ${{ format('{0}:{1}',
+            hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml'),
+            hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yaml')) }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
         shell: bash
         run: |
           set -euo pipefail
+
+          if [[ "$POST_DEPLOY_HOOK_HASHES" != "$APPROVED_POST_DEPLOY_HOOK_HASHES" ]]; then
+            echo "::error::The pre-deploy hook changed the post-deploy hook manifest."
+            exit 1
+          fi
 
           config_sha256="$(ruby -rdigest -e 'puts Digest::SHA256.file(".controlplane/controlplane.yml").hexdigest')"
           if [[ -n "${CONFIG_FILE_PATH+x}" || "$config_sha256" != "$DEPLOY_CONFIG_SHA256" ]]; then
@@ -720,9 +736,7 @@ jobs:
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
           RELEASE_PHASE_FLAG: ${{ steps.release-phase.outputs.flag }}
-          POST_DEPLOY_HOOK_PRESENT: >-
-            ${{ hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
-            '.github/cpflow-hooks/promote-post-deploy/action.yaml') != '' }}
+          POST_DEPLOY_HOOK_PRESENT: ${{ steps.verify-preview.outputs.post_deploy_hook_hashes != ':' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -767,9 +781,7 @@ jobs:
 
       - name: Verify promoted image on the primary workload
         id: verify-post-deploy-image
-        if: >-
-          hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
-          '.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''
+        if: steps.verify-preview.outputs.post_deploy_hook_hashes != ':'
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -803,9 +815,7 @@ jobs:
 
       - name: Run post-deploy hook
         id: post-deploy-hook
-        if: >-
-          hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
-          '.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''
+        if: steps.verify-preview.outputs.post_deploy_hook_hashes != ':'
         uses: ./.github/cpflow-hooks/promote-post-deploy
         timeout-minutes: 10
         env:

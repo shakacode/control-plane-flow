@@ -476,9 +476,10 @@ pinned reference. If the registry cannot supply the digest, promotion stops
 before the hook runs. After a successful pre-deploy hook, promotion checks the
 production container image references again. A change since the rollback state
 was captured, including a change in container order, stops promotion before the
-image copy. A pre-deploy hook must leave `.controlplane/controlplane.yml`
-unchanged and `CONFIG_FILE_PATH` unset so deployment and rollback cover the same
-workloads.
+image copy. Promotion also stops before image copy if the pre-deploy hook adds,
+removes, or changes a post-deploy manifest. A pre-deploy hook must leave
+`.controlplane/controlplane.yml` unchanged and `CONFIG_FILE_PATH` unset so
+deployment and rollback cover the same workloads.
 
 When a post-deploy hook is configured, promotion fails before health checks if
 cpflow found no workload image to update. After health checks pass, promotion

@@ -21,7 +21,8 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
     step = promotion_step("verify-preview")
     env = { "PREVIEW_IMAGE" => preview_image, "CURRENT_STAGING_IMAGE" => current_image,
             "PREVIEW_PRODUCTION_COMMIT" => baseline, "CURRENT_PRODUCTION_IMAGE" => production_image,
-            "PREVIEW_WORKLOAD" => "rails", "CURRENT_PRIMARY_WORKLOAD" => "rails", "BASH_ENV" => "/dev/null" }
+            "PREVIEW_WORKLOAD" => "rails", "CURRENT_PRIMARY_WORKLOAD" => "rails", "BASH_ENV" => "/dev/null",
+            "GITHUB_OUTPUT" => "/dev/null", "POST_DEPLOY_HOOK_HASHES" => ":" }
     Open3.capture3(env.merge(env_overrides), "bash", stdin_data: step.fetch("run"))
   end
 
@@ -61,11 +62,13 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
                                           production_image: "app:v1_#{sha}", **extra_env)
 
       expect(status).to be_success, stderr
-      expect(File.read(output)).to eq("pinned_staging_image=#{image}\n")
+      expect(File.readlines(output, chomp: true)).to contain_exactly(
+        "pinned_staging_image=#{image}", "post_deploy_hook_hashes=:"
+      )
     end
   end
 
-  it "stops before the image copy if production images changed during the pre-deploy hook" do
+  it "stops before the image copy if the pre-deploy hook changed a promotion input" do
     Dir.mktmpdir do |directory|
       config_path = File.join(directory, ".controlplane/controlplane.yml")
       FileUtils.mkdir_p(File.dirname(config_path))
@@ -83,12 +86,20 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         "PATH" => "#{directory}:#{ENV.fetch('PATH')}",
         "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
         "CONFIG_FILE_PATH" => nil, "DEPLOY_CONFIG_SHA256" => Digest::SHA256.file(config_path).hexdigest,
+        "APPROVED_POST_DEPLOY_HOOK_HASHES" => "abc:", "POST_DEPLOY_HOOK_HASHES" => "abc:",
         "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
         "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers })
       }
       script = promotion_step("verify-production-after-hook").fetch("run")
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).to be_success, stderr
+
+      [[":", "abc:"], ["abc:", ":"], ["abc:", "def:"], ["abc:", ":abc"]].each do |original, current|
+        hook_env = { "APPROVED_POST_DEPLOY_HOOK_HASHES" => original, "POST_DEPLOY_HOOK_HASHES" => current }
+        stdout, _, status = Open3.capture3(env.merge(hook_env), "bash", stdin_data: script, chdir: directory)
+        expect(status).not_to be_success
+        expect(stdout).to include("The pre-deploy hook changed the post-deploy hook manifest.")
+      end
 
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers.reverse })
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)

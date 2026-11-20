@@ -1263,6 +1263,18 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         end
 
         it "passes the documented inputs and guards each hook on both manifest spellings" do
+          post_hook_present = "steps.verify-preview.outputs.post_deploy_hook_hashes != ':'"
+          verify_snapshot = steps.find { |step| step["id"] == "verify-preview" }
+          verify_after_hook = steps.find { |step| step["id"] == "verify-production-after-hook" }
+          post_hook_hashes = verify_snapshot.dig("env", "POST_DEPLOY_HOOK_HASHES")
+          expect(post_hook_hashes).to include(
+            "hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml')",
+            "hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yaml')"
+          )
+          expect(verify_after_hook.fetch("env")).to include(
+            "POST_DEPLOY_HOOK_HASHES" => post_hook_hashes,
+            "APPROVED_POST_DEPLOY_HOOK_HASHES" => "${{ steps.verify-preview.outputs.post_deploy_hook_hashes }}"
+          )
           common_env = {
             "CPLN_TOKEN" => "${{ secrets.CPLN_TOKEN_PRODUCTION }}",
             "CPLN_TOKEN_STAGING" => "${{ secrets.CPLN_TOKEN_STAGING }}",
@@ -1280,7 +1292,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             step = steps.find { |entry| entry["id"] == "#{hook}-hook" }
             directory = ".github/cpflow-hooks/promote-#{hook}"
             expected_env = common_env
+            condition = "hashFiles('#{directory}/action.yml', '#{directory}/action.yaml') != ''"
             if hook == "post-deploy"
+              condition = post_hook_present
               expected_env = common_env.merge(
                 "PRODUCTION_IMAGE" => "${{ steps.copy-image.outputs.image }}",
                 "STAGING_COMMIT" => "${{ steps.copy-image.outputs.staging_commit }}",
@@ -1289,7 +1303,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             end
             expect(step).to include(
               "uses" => "./#{directory}",
-              "if" => "hashFiles('#{directory}/action.yml', '#{directory}/action.yaml') != ''",
+              "if" => condition,
               "timeout-minutes" => 10,
               "env" => expected_env
             )
@@ -1297,10 +1311,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           copy_image = steps.find { |step| step["id"] == "copy-image" }
           expect(copy_image.dig("env", "STAGING_IMAGE")).to eq(common_env.fetch("STAGING_IMAGE"))
           deploy = steps.find { |step| step["id"] == "deploy-production" }
-          expect(deploy.dig("env", "POST_DEPLOY_HOOK_PRESENT")).to include(
-            "hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',",
-            "'.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''"
-          )
+          expect(deploy.dig("env", "POST_DEPLOY_HOOK_PRESENT")).to eq("${{ #{post_hook_present} }}")
+          verify_primary = steps.find { |step| step["id"] == "verify-post-deploy-image" }
+          expect(verify_primary.fetch("if")).to eq(post_hook_present)
         end
 
         it "explicitly authenticates production steps after hooks can change the inherited environment" do
