@@ -799,12 +799,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          primary_images="$(cpln workload get "$PRIMARY_WORKLOAD" --gvc "$PRODUCTION_APP_NAME" --org "$CPLN_ORG_PRODUCTION" -o json |
-            jq -r '.spec.containers[].image // empty')"
+          primary_workload="$(cpln workload get "$PRIMARY_WORKLOAD" --gvc "$PRODUCTION_APP_NAME" --org "$CPLN_ORG_PRODUCTION" -o json)"
+          if ! jq -e '.status.ready == true and .status.readyLatest == true' <<< "$primary_workload" >/dev/null; then
+            echo "::error::The primary production workload '$PRIMARY_WORKLOAD' does not report its latest deployment ready."
+            exit 1
+          fi
+
+          primary_images="$(jq -r '.spec.containers[].image // empty' <<< "$primary_workload")"
           primary_app_image=""
           while IFS= read -r image; do
             image="${image#"/org/${CPLN_ORG_PRODUCTION}/image/"}"
-            image="${image#"${CPLN_ORG_PRODUCTION}.registry.cpln.io/"}"
             if [[ "$image" == "$PRODUCTION_APP_NAME:"* || "$image" == "$PRODUCTION_APP_NAME@"* ]]; then
               primary_app_image="${image%%@*}"
               break

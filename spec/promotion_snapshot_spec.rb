@@ -154,15 +154,23 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         "PRIMARY_WORKLOAD" => "rails", "PRODUCTION_IMAGE" => "app:2"
       }
       script = promotion_step("verify-post-deploy-image").fetch("run")
-      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: [{ image: "old-primary:1" }] })
+      ready = { ready: true, readyLatest: true }
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: [{ image: "old-primary:1" }] }, status: ready)
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
       expect(status).not_to be_success
       expect(stdout).to include("The primary production workload 'rails' is not using the promoted image")
 
-      containers = [{ image: "sidecar:1" }, { image: "/org/production/image/app:2@sha256:#{'a' * 64}" }]
-      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers })
+      containers = [
+        { image: "production.registry.cpln.io/app:older" }, { image: "/org/production/image/app:2@sha256:#{'a' * 64}" }
+      ]
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers }, status: ready)
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
       expect(status).to be_success, stderr
+
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers }, status: ready.merge(readyLatest: false))
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).not_to be_success
+      expect(stdout).to include("does not report its latest deployment ready")
     end
   end
 

@@ -482,7 +482,8 @@ workloads.
 
 When a post-deploy hook is configured, promotion fails before health checks if
 cpflow found no workload image to update. After health checks pass, promotion
-verifies the primary workload uses the copied image before running the hook.
+rechecks readiness and the copied image in the same primary workload response
+before running the hook.
 
 `cpln` and `cpflow` are on `PATH`. Each hook receives the production token as
 `CPLN_TOKEN`, which is available to actions it calls. The deployment and
