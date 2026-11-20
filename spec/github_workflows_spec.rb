@@ -1295,6 +1295,11 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           end
           copy_image = steps.find { |step| step["id"] == "copy-image" }
           expect(copy_image.dig("env", "STAGING_IMAGE")).to eq(common_env.fetch("STAGING_IMAGE"))
+          deploy = steps.find { |step| step["id"] == "deploy-production" }
+          expect(deploy.dig("env", "POST_DEPLOY_HOOK_PRESENT")).to include(
+            "hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',",
+            "'.github/cpflow-hooks/promote-post-deploy/action.yaml') != ''"
+          )
         end
 
         it "explicitly authenticates production steps after hooks can change the inherited environment" do

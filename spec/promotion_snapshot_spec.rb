@@ -78,17 +78,22 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         printf '%s\n' "$LIVE_WORKLOAD"
       BASH
       File.chmod(0o755, cpln)
-      containers = [{ name: "rails", image: "app:1" }, { name: "sidecar", image: "sidecar:1" }]
+      containers = [{ name: "rails", image: "app:1" }, { name: "sidecar", image: "app:1" }]
       env = {
         "PATH" => "#{directory}:#{ENV.fetch('PATH')}",
         "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
         "CONFIG_FILE_PATH" => nil, "DEPLOY_CONFIG_SHA256" => Digest::SHA256.file(config_path).hexdigest,
         "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
-        "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers.reverse })
+        "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers })
       }
       script = promotion_step("verify-production-after-hook").fetch("run")
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).to be_success, stderr
+
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers.reverse })
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
+      expect(status).not_to be_success
+      expect(stdout).to include("Production workload 'rails' changed during the pre-deploy hook")
 
       containers.last[:image] = "sidecar:2"
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers })
@@ -100,6 +105,36 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).not_to be_success
       expect(stdout).to include("The pre-deploy hook changed the deployment configuration.")
+    end
+  end
+
+  it "stops before post-deploy checks when cpflow did not start an image update" do
+    Dir.mktmpdir do |directory|
+      cpflow = File.join(directory, "cpflow")
+      File.write(cpflow, <<~BASH)
+        #!/bin/bash
+        if [[ "$START_DEPLOYMENT" == "true" ]]; then
+          touch "$CPFLOW_DEPLOYMENT_STARTED_FILE"
+        fi
+      BASH
+      File.chmod(0o755, cpflow)
+      output = File.join(directory, "github-output")
+      env = {
+        "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null", "GITHUB_OUTPUT" => output,
+        "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production", "RELEASE_PHASE_FLAG" => "",
+        "START_DEPLOYMENT" => "false", "POST_DEPLOY_HOOK_PRESENT" => "true"
+      }
+      script = promotion_step("deploy-production").fetch("run")
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).not_to be_success
+      expect(stdout).to include("No production workload image update started")
+
+      _, stderr, status = Open3.capture3(env.merge("POST_DEPLOY_HOOK_PRESENT" => "false"), "bash", stdin_data: script)
+      expect(status).to be_success, stderr
+
+      _, stderr, status = Open3.capture3(env.merge("START_DEPLOYMENT" => "true"), "bash", stdin_data: script)
+      expect(status).to be_success, stderr
+      expect(File.read(output)).to eq("deployment_started=true\n")
     end
   end
 
