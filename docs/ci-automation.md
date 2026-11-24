@@ -479,8 +479,9 @@ production container image references again. A change since the rollback state
 was captured, including a change in container order, stops promotion before the
 image copy. Promotion also stops before image copy if the pre-deploy hook
 changes the dispatched app checkout, including a script called by the
-post-deploy hook. Keep tracked, untracked, and ignored app files unchanged,
-write temporary files under `RUNNER_TEMP`, and leave `CONFIG_FILE_PATH` unset.
+post-deploy hook, or if the hook changes or removes the `.cpflow` support
+checkout. Keep both checkouts clean, write temporary files under
+`RUNNER_TEMP`, and leave `CONFIG_FILE_PATH` unset.
 
 When a post-deploy hook is configured, promotion fails before health checks if
 cpflow found no workload image to update. After health checks pass, promotion

@@ -657,6 +657,15 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     end
 
     it "validates both supported promotion hook manifest names" do
+      playground.join("action.yml").write(<<~YAML)
+        name: App action
+        description: Shared app check
+        runs:
+          using: composite
+          steps:
+            - shell: bash
+              run: "true"
+      YAML
       %w[promote-pre-deploy/action.yml promote-post-deploy/action.yaml].each do |relative_path|
         path = playground.join(".github/cpflow-hooks", relative_path)
         FileUtils.mkdir_p(path.dirname)
@@ -669,6 +678,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
               - shell: bash
                 run: "true"
               - uses: ./.github/actions/example-check
+              - uses: ./
         YAML
       end
 

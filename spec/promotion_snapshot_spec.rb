@@ -94,11 +94,17 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         printf '%s\n' "$LIVE_WORKLOAD"
       BASH
       File.chmod(0o755, cpln)
+      support_git = %w[git -C] + [support_checkout]
+      expect(system(*support_git, "init", "-q")).to be true
+      expect(system(*support_git, "add", ".")).to be true
+      expect(system(*support_git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "Support checkout")).to be true
+      support_commit = Open3.capture2(*support_git, "rev-parse", "HEAD").first.strip
       containers = [{ name: "rails", image: "app:1" }, { name: "sidecar", image: "app:1" }]
       env = {
         "PATH" => "#{support_checkout}:#{ENV.fetch('PATH')}",
         "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
-        "CONFIG_FILE_PATH" => nil, "APPROVED_CHECKOUT" => approved_checkout,
+        "CONFIG_FILE_PATH" => nil, "APPROVED_CHECKOUT" => approved_checkout, "SUPPORT_CHECKOUT" => support_commit,
         "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
         "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers })
       }
@@ -128,6 +134,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       expect(status).not_to be_success
       expect(stdout).to include("The pre-deploy hook set CONFIG_FILE_PATH.")
 
+      original_workload = env.fetch("LIVE_WORKLOAD")
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers.reverse })
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).not_to be_success
@@ -138,6 +145,12 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).not_to be_success
       expect(stdout).to include("Production workload 'rails' changed during the pre-deploy hook")
+
+      FileUtils.remove_entry(File.join(support_checkout, ".git"))
+      env["LIVE_WORKLOAD"] = original_workload
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
+      expect(status).not_to be_success
+      expect(stdout).to include("The pre-deploy hook changed the cpflow support checkout.")
     end
   end
 

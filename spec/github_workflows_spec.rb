@@ -1270,7 +1270,12 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             "${{ hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml', " \
             "'.github/cpflow-hooks/promote-post-deploy/action.yaml') != '' }}"
           )
-          expect(verify_after_hook.fetch("env")).to include("APPROVED_CHECKOUT" => "${{ github.sha }}")
+          support_checkout = steps.find { |step| step["name"] == "Checkout control-plane-flow actions" }
+          expect(support_checkout.fetch("id")).to eq("checkout-support")
+          expect(verify_after_hook.fetch("env")).to include(
+            "APPROVED_CHECKOUT" => "${{ github.sha }}",
+            "SUPPORT_CHECKOUT" => "${{ steps.checkout-support.outputs.commit }}"
+          )
           common_env = {
             "CPLN_TOKEN" => "${{ secrets.CPLN_TOKEN_PRODUCTION }}",
             "CPLN_TOKEN_STAGING" => "${{ secrets.CPLN_TOKEN_STAGING }}",

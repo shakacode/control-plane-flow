@@ -132,6 +132,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout control-plane-flow actions
+        id: checkout-support
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: shakacode/control-plane-flow
@@ -578,6 +579,7 @@ jobs:
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           APPROVED_CHECKOUT: ${{ github.sha }}
+          SUPPORT_CHECKOUT: ${{ steps.checkout-support.outputs.commit }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -585,10 +587,21 @@ jobs:
         run: |
           set -euo pipefail
 
-          # .cpflow is the separately provisioned workflow support checkout.
-          checkout_status="$(git status --porcelain=v1 --untracked-files=normal --ignored=matching --ignore-submodules=none -- . ':(top,exclude).cpflow')"
-          if [[ "$(git rev-parse HEAD)" != "$APPROVED_CHECKOUT" || -n "$checkout_status" ]]; then
+          checkout_matches() {
+            local path="$1" expected="$2" head checkout_status
+            shift 2
+            [[ -e "$path/.git" ]] || return 1
+            head="$(git -C "$path" rev-parse HEAD)" || return 1
+            checkout_status="$(git -C "$path" status --porcelain=v1 --untracked-files=normal --ignored=matching --ignore-submodules=none -- "$@")" || return 1
+            [[ "$head" == "$expected" && -z "$checkout_status" ]]
+          }
+
+          if ! checkout_matches . "$APPROVED_CHECKOUT" . ':(top,exclude).cpflow'; then
             echo "::error::The pre-deploy hook changed the app checkout. Keep the dispatched commit clean and write temporary files to RUNNER_TEMP."
+            exit 1
+          fi
+          if ! checkout_matches .cpflow "$SUPPORT_CHECKOUT" .; then
+            echo "::error::The pre-deploy hook changed the cpflow support checkout. Leave .cpflow in place and unchanged."
             exit 1
           fi
 

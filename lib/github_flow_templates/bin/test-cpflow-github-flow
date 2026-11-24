@@ -50,7 +50,7 @@ if File.exist?(hook_root) || File.symlink?(hook_root)
       valid = case keys
               when ["uses"]
                 uses = step["uses"]
-                uses.is_a?(String) && uses.match?(%r{\A(?:\./\S+|docker://\S+|[^/@\s]+/[^@\s]+@[^@\s]+)\z})
+                uses.is_a?(String) && uses.match?(%r{\A(?:\./\S*|docker://\S+|[^/@\s]+/[^@\s]+@[^@\s]+)\z})
               when %w[run shell]
                 run, shell = step.values_at("run", "shell")
                 [String, Numeric, TrueClass, FalseClass].any? { |type| run.is_a?(type) } &&
