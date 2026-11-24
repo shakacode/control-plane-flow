@@ -1247,7 +1247,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           names = steps.map { |step| step.fetch("name") }
           expect(names[names.index("Verify approved promotion snapshot"), 4]).to eq(
             ["Verify approved promotion snapshot", "Run pre-deploy hook",
-             "Verify production images after pre-deploy hook", "Set up Docker Buildx"]
+             "Verify promotion inputs after pre-deploy hook", "Set up Docker Buildx"]
           )
           expect(steps.find { |step| step["id"] == "verify-production-after-hook" }).to include(
             "if" => "steps.pre-deploy-hook.outcome == 'success'"
@@ -1263,18 +1263,14 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         end
 
         it "passes the documented inputs and guards each hook on both manifest spellings" do
-          post_hook_present = "steps.verify-preview.outputs.post_deploy_hook_hashes != ':'"
+          post_hook_present = "steps.verify-preview.outputs.post_deploy_hook_present == 'true'"
           verify_snapshot = steps.find { |step| step["id"] == "verify-preview" }
           verify_after_hook = steps.find { |step| step["id"] == "verify-production-after-hook" }
-          post_hook_hashes = verify_snapshot.dig("env", "POST_DEPLOY_HOOK_HASHES")
-          expect(post_hook_hashes).to include(
-            "hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml')",
-            "hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yaml')"
+          expect(verify_snapshot.dig("env", "POST_DEPLOY_HOOK_PRESENT")).to eq(
+            "${{ hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml', " \
+            "'.github/cpflow-hooks/promote-post-deploy/action.yaml') != '' }}"
           )
-          expect(verify_after_hook.fetch("env")).to include(
-            "POST_DEPLOY_HOOK_HASHES" => post_hook_hashes,
-            "APPROVED_POST_DEPLOY_HOOK_HASHES" => "${{ steps.verify-preview.outputs.post_deploy_hook_hashes }}"
-          )
+          expect(verify_after_hook.fetch("env")).to include("APPROVED_CHECKOUT" => "${{ github.sha }}")
           common_env = {
             "CPLN_TOKEN" => "${{ secrets.CPLN_TOKEN_PRODUCTION }}",
             "CPLN_TOKEN_STAGING" => "${{ secrets.CPLN_TOKEN_STAGING }}",
@@ -1318,7 +1314,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
         it "explicitly authenticates production steps after hooks can change the inherited environment" do
           [
-            "Verify production images after pre-deploy hook", "Deploy image to production",
+            "Verify promotion inputs after pre-deploy hook", "Deploy image to production",
             "Wait for deployment health", "Verify promoted image on the primary workload",
             "Roll back on failure", "Wait for rollback readiness"
           ].each do |name|

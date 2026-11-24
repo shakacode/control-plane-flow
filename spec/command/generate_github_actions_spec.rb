@@ -2056,7 +2056,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include('export DOCKER_CONFIG="${docker_config_dir}"')
       expect(contents).to include('staging_registry="${CPLN_ORG_STAGING}.registry.cpln.io"')
       expect(contents).to include('production_registry="${CPLN_ORG_PRODUCTION}.registry.cpln.io"')
-      expect(contents).to include('source_image_ref="${staging_registry}/${STAGING_IMAGE}"')
+      expect(contents).to include('source_image_ref="${staging_registry}/${staging_image}"')
       expect(contents).to include('production_image_ref="${production_registry}/${production_image}"')
       expect(contents).to include("CPLN_TOKEN_PRODUCTION: ${{ secrets.CPLN_TOKEN_PRODUCTION }}")
       expect(contents).to include('docker login "${staging_registry}"')

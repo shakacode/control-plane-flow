@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "spec_helper"
-require "digest"
 require "fileutils"
 require "json"
 require "open3"
@@ -22,7 +21,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
     env = { "PREVIEW_IMAGE" => preview_image, "CURRENT_STAGING_IMAGE" => current_image,
             "PREVIEW_PRODUCTION_COMMIT" => baseline, "CURRENT_PRODUCTION_IMAGE" => production_image,
             "PREVIEW_WORKLOAD" => "rails", "CURRENT_PRIMARY_WORKLOAD" => "rails", "BASH_ENV" => "/dev/null",
-            "GITHUB_OUTPUT" => "/dev/null", "POST_DEPLOY_HOOK_HASHES" => ":" }
+            "GITHUB_OUTPUT" => "/dev/null", "POST_DEPLOY_HOOK_PRESENT" => "false" }
     Open3.capture3(env.merge(env_overrides), "bash", stdin_data: step.fetch("run"))
   end
 
@@ -63,7 +62,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
 
       expect(status).to be_success, stderr
       expect(File.readlines(output, chomp: true)).to contain_exactly(
-        "pinned_staging_image=#{image}", "post_deploy_hook_hashes=:"
+        "pinned_staging_image=#{image}", "post_deploy_hook_present=false"
       )
     end
   end
@@ -73,7 +72,21 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       config_path = File.join(directory, ".controlplane/controlplane.yml")
       FileUtils.mkdir_p(File.dirname(config_path))
       File.write(config_path, "apps: {}\n")
-      cpln = File.join(directory, "cpln")
+      helper = File.join(directory, "check-production.sh")
+      File.write(helper, "exit 1\n")
+      manifest = File.join(directory, ".github/cpflow-hooks/promote-post-deploy/action.yml")
+      FileUtils.mkdir_p(File.dirname(manifest))
+      File.write(manifest, "runs: {using: composite, steps: [{shell: bash, run: bash check-production.sh}]}\n")
+      File.write(File.join(directory, ".gitignore"), "generated-check.sh\n")
+      git = %w[git -C] + [directory]
+      expect(system(*git, "init", "-q")).to be true
+      expect(system(*git, "add", ".")).to be true
+      expect(system(*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "Approved checkout")).to be true
+      approved_checkout = Open3.capture2(*git, "rev-parse", "HEAD").first.strip
+      support_checkout = File.join(directory, ".cpflow")
+      FileUtils.mkdir_p(support_checkout)
+      cpln = File.join(support_checkout, "cpln")
       File.write(cpln, <<~'BASH')
         #!/bin/bash
         set -e
@@ -83,10 +96,9 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       File.chmod(0o755, cpln)
       containers = [{ name: "rails", image: "app:1" }, { name: "sidecar", image: "app:1" }]
       env = {
-        "PATH" => "#{directory}:#{ENV.fetch('PATH')}",
+        "PATH" => "#{support_checkout}:#{ENV.fetch('PATH')}",
         "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
-        "CONFIG_FILE_PATH" => nil, "DEPLOY_CONFIG_SHA256" => Digest::SHA256.file(config_path).hexdigest,
-        "APPROVED_POST_DEPLOY_HOOK_HASHES" => "abc:", "POST_DEPLOY_HOOK_HASHES" => "abc:",
+        "CONFIG_FILE_PATH" => nil, "APPROVED_CHECKOUT" => approved_checkout,
         "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
         "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers })
       }
@@ -94,12 +106,27 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).to be_success, stderr
 
-      [[":", "abc:"], ["abc:", ":"], ["abc:", "def:"], ["abc:", ":abc"]].each do |original, current|
-        hook_env = { "APPROVED_POST_DEPLOY_HOOK_HASHES" => original, "POST_DEPLOY_HOOK_HASHES" => current }
-        stdout, _, status = Open3.capture3(env.merge(hook_env), "bash", stdin_data: script, chdir: directory)
+      changed_files = [config_path, helper, manifest, "untracked", "generated-check.sh"]
+      changed_files.each do |path|
+        path = File.expand_path(path, directory)
+        original = File.exist?(path) ? File.read(path) : nil
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, "exit 0\n")
+        stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
         expect(status).not_to be_success
-        expect(stdout).to include("The pre-deploy hook changed the post-deploy hook manifest.")
+        expect(stdout).to include("The pre-deploy hook changed the app checkout.")
+        original ? File.write(path, original) : File.delete(path)
       end
+
+      stdout, _, status = Open3.capture3(env.merge("APPROVED_CHECKOUT" => sha), "bash",
+                                         stdin_data: script, chdir: directory)
+      expect(status).not_to be_success
+      expect(stdout).to include("The pre-deploy hook changed the app checkout.")
+
+      stdout, _, status = Open3.capture3(env.merge("CONFIG_FILE_PATH" => "other.yml"), "bash",
+                                         stdin_data: script, chdir: directory)
+      expect(status).not_to be_success
+      expect(stdout).to include("The pre-deploy hook set CONFIG_FILE_PATH.")
 
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers.reverse })
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
@@ -111,11 +138,61 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).not_to be_success
       expect(stdout).to include("Production workload 'rails' changed during the pre-deploy hook")
+    end
+  end
 
-      File.write(config_path, "apps: {app: {app_workloads: [rails, worker]}}\n")
-      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
+  it "copies the staged digest even when its original tag is gone" do
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "cpln"), <<~BASH, mode: "w", perm: 0o755)
+        #!/bin/bash
+        case "$1 $2" in
+          "image get") exit 1 ;;
+          "image query") echo '{"items":[]}' ;;
+          *) exit 2 ;;
+        esac
+      BASH
+      File.write(File.join(directory, "docker"), <<~BASH, mode: "w", perm: 0o755)
+        #!/bin/bash
+        set -euo pipefail
+        if [[ "$1" == login ]]; then
+          cat > /dev/null
+          exit 0
+        fi
+        test "$1 $2" = "buildx imagetools"
+        test "${!#}" = "$EXPECTED_SOURCE"
+        case "$3" in
+          inspect) test "$DIGEST_AVAILABLE" = true ;;
+          create) touch "$COPY_MARKER" ;;
+          *) exit 2 ;;
+        esac
+      BASH
+      output = File.join(directory, "output")
+      marker = File.join(directory, "copied")
+      env = {
+        "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
+        "CPLN_ORG_STAGING" => "staging", "CPLN_ORG_PRODUCTION" => "production", "PRODUCTION_APP_NAME" => "app",
+        "CPLN_TOKEN_STAGING" => "fixture-staging", "CPLN_TOKEN_PRODUCTION" => "fixture-production",
+        "COPY_IMAGE_RETRIES" => "0", "COPY_IMAGE_RETRY_INTERVAL" => "0", "GITHUB_OUTPUT" => output,
+        "STAGING_IMAGE" => image, "EXPECTED_SOURCE" => "staging.registry.cpln.io/app@#{image.split('@').last}",
+        "DIGEST_AVAILABLE" => "true", "COPY_MARKER" => marker
+      }
+      script = promotion_step("copy-image").fetch("run")
+      _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).to be_success, stderr
+      expect(File.readlines(output, chomp: true)).to contain_exactly("image=app:1_#{sha}", "staging_commit=#{sha}")
+      expect(File).to exist(marker)
+      FileUtils.rm_f(marker)
+
+      stdout, _, status = Open3.capture3(env.merge("DIGEST_AVAILABLE" => "false"), "bash", stdin_data: script)
       expect(status).not_to be_success
-      expect(stdout).to include("The pre-deploy hook changed the deployment configuration.")
+      expect(stdout).to include("Could not copy staging image")
+      expect(File).not_to exist(marker)
+
+      tag_env = env.merge("STAGING_IMAGE" => image.split("@").first)
+      stdout, _, status = Open3.capture3(tag_env, "bash", stdin_data: script)
+      expect(status).not_to be_success
+      expect(stdout).to include("was not found in org")
+      expect(File).not_to exist(marker)
     end
   end
 

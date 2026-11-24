@@ -472,14 +472,15 @@ the hook contract. Future versions may add variables.
 
 With a pre-deploy hook, promotion resolves a tag-only staging image to its
 digest before running the hook. The hooks and the image copy use that same
-pinned reference. If the registry cannot supply the digest, promotion stops
-before the hook runs. After a successful pre-deploy hook, promotion checks the
+pinned digest. Buildx inspects and copies the digest directly even if the
+original tag is removed. If the registry cannot supply the digest, promotion
+stops before the hook runs. After a successful pre-deploy hook, promotion checks the
 production container image references again. A change since the rollback state
 was captured, including a change in container order, stops promotion before the
-image copy. Promotion also stops before image copy if the pre-deploy hook adds,
-removes, or changes a post-deploy manifest. A pre-deploy hook must leave
-`.controlplane/controlplane.yml` unchanged and `CONFIG_FILE_PATH` unset so
-deployment and rollback cover the same workloads.
+image copy. Promotion also stops before image copy if the pre-deploy hook
+changes the dispatched app checkout, including a script called by the
+post-deploy hook. Keep tracked, untracked, and ignored app files unchanged,
+write temporary files under `RUNNER_TEMP`, and leave `CONFIG_FILE_PATH` unset.
 
 When a post-deploy hook is configured, promotion fails before health checks if
 cpflow found no workload image to update. After health checks pass, promotion
