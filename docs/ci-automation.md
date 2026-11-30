@@ -499,6 +499,8 @@ the captured images and can overwrite an update made while a hook was running.
 rollback steps explicitly use the production token. For staging calls, run
 `CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln …`. The checkout disables credential
 persistence, and the promotion job has `contents: read` permissions.
+When hooks are installed, rollback and its readiness check use the Control
+Plane CLI path resolved before either hook ran.
 
 Hooks run as production deploy code after the Environment approval and come
 from the dispatched app ref. Restrict the production Environment to protected

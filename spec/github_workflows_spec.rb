@@ -1330,6 +1330,16 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           expect(copy.fetch("run")).to include('CPLN_TOKEN="${CPLN_TOKEN_PRODUCTION}" cpln image query')
         end
 
+        it "uses the pre-hook Control Plane CLI for rollback and its readiness check" do
+          rollback_cpln = "${{ steps.verify-preview.outputs.rollback_cpln || 'cpln' }}"
+          rollback = steps.find { |step| step["name"] == "Roll back on failure" }
+          readiness = steps.find { |step| step["name"] == "Wait for rollback readiness" }
+          expect(rollback.fetch("env")).to include("ROLLBACK_CPLN" => rollback_cpln)
+          expect(rollback.fetch("run")).to include('"$ROLLBACK_CPLN" workload get', '"$ROLLBACK_CPLN" workload update')
+          expect(readiness.fetch("env")).to include("ROLLBACK_CPLN" => rollback_cpln)
+          expect(readiness.fetch("run")).to include('"$ROLLBACK_CPLN" workload get')
+        end
+
         { "success" => "deployment successful", "failure" => "deployment failed" }.each do |status, message|
           it "reports #{message} after the health check when the job status is #{status}" do
             summary = steps.find { |step| step["name"] == "Promotion summary" }

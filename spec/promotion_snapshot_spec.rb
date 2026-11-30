@@ -62,7 +62,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
 
       expect(status).to be_success, stderr
       expect(File.readlines(output, chomp: true)).to contain_exactly(
-        "pinned_staging_image=#{image}", "post_deploy_hook_present=false"
+        "pinned_staging_image=#{image}", "post_deploy_hook_present=false", "rollback_cpln=#{cpln}"
       )
     end
   end

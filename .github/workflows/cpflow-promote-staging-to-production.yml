@@ -526,6 +526,14 @@ jobs:
 
           printf 'post_deploy_hook_present=%s\n' "$POST_DEPLOY_HOOK_PRESENT" >> "$GITHUB_OUTPUT"
 
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" || "$POST_DEPLOY_HOOK_PRESENT" == "true" ]]; then
+            if ! rollback_cpln="$(type -P cpln)" || [[ "$rollback_cpln" != /* || ! -x "$rollback_cpln" ]]; then
+              echo "::error::Could not resolve the installed Control Plane CLI for rollback."
+              exit 1
+            fi
+            printf 'rollback_cpln=%s\n' "$rollback_cpln" >> "$GITHUB_OUTPUT"
+          fi
+
           if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" && "$CURRENT_STAGING_IMAGE" != *@* ]]; then
             if ! staging_digest="$(CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln image get "$CURRENT_STAGING_IMAGE" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
               ! [[ "$staging_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -851,6 +859,7 @@ jobs:
           steps.capture-current.outputs.rollback_state != '{}'
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          ROLLBACK_CPLN: ${{ steps.verify-preview.outputs.rollback_cpln || 'cpln' }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -868,7 +877,7 @@ jobs:
 
           while IFS=$'\t' read -r workload_name previous_containers; do
             rollback_args=()
-            if ! current_names="$(cpln workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json | jq -c '.spec.containers | map(.name)')"; then
+            if ! current_names="$("$ROLLBACK_CPLN" workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json | jq -c '.spec.containers | map(.name)')"; then
               echo "::warning::Could not retrieve current containers for workload '${workload_name}'; skipping rollback for this workload." >&2
               rollback_failures=$((rollback_failures + 1))
               continue
@@ -895,7 +904,7 @@ jobs:
               rollback_args+=(--set "spec.containers.${container_name}.image=${image}")
             done <<< "${rollback_container_entries}"
 
-            if ! cpln workload update "${workload_name}" \
+            if ! "$ROLLBACK_CPLN" workload update "${workload_name}" \
               --gvc "${PRODUCTION_APP_NAME}" \
               --org "${CPLN_ORG_PRODUCTION}" \
               "${rollback_args[@]}"; then
@@ -917,6 +926,7 @@ jobs:
           steps.capture-current.outputs.rollback_state != '{}'
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          ROLLBACK_CPLN: ${{ steps.verify-preview.outputs.rollback_cpln || 'cpln' }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -944,7 +954,7 @@ jobs:
               set -euo pipefail
               ready=false
               for attempt in $(seq 1 "${ROLLBACK_READINESS_RETRIES}"); do
-                workload_status="$(cpln workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)"
+                workload_status="$("$ROLLBACK_CPLN" workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)"
                 deployment_ready="$(echo "${workload_status}" | jq -r '.status.ready // false')"
                 latest_ready="$(echo "${workload_status}" | jq -r '.status.readyLatest // false')"
                 if [[ "${deployment_ready}" == "true" && "${latest_ready}" == "true" ]]; then
