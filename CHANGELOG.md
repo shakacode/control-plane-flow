@@ -12,6 +12,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+### Fixed
+
+- **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release.
+
 ## [6.1.0] - 2026-11-15
 
 ### Added
