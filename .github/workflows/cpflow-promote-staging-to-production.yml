@@ -534,6 +534,14 @@ jobs:
             printf 'rollback_cpln=%s\n' "$rollback_cpln" >> "$GITHUB_OUTPUT"
           fi
 
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" ]]; then
+            if ! promotion_cpflow="$(type -P cpflow)" || [[ "$promotion_cpflow" != /* || ! -x "$promotion_cpflow" ]]; then
+              echo "::error::Could not resolve the installed cpflow CLI."
+              exit 1
+            fi
+            printf 'promotion_cpflow=%s\n' "$promotion_cpflow" >> "$GITHUB_OUTPUT"
+          fi
+
           if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" && "$CURRENT_STAGING_IMAGE" != *@* ]]; then
             if ! staging_digest="$(CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln image get "$CURRENT_STAGING_IMAGE" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
               ! [[ "$staging_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -569,12 +577,19 @@ jobs:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           APPROVED_CHECKOUT: ${{ github.sha }}
           SUPPORT_CHECKOUT: ${{ steps.checkout-support.outputs.commit }}
+          PROMOTION_CPLN: ${{ steps.verify-preview.outputs.rollback_cpln }}
+          PROMOTION_CPFLOW: ${{ steps.verify-preview.outputs.promotion_cpflow }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
         shell: bash
         run: |
           set -euo pipefail
+
+          if [[ "$(type -P cpln)" != "$PROMOTION_CPLN" || "$(type -P cpflow)" != "$PROMOTION_CPFLOW" ]]; then
+            echo "::error::The pre-deploy hook changed the Control Plane CLI or cpflow executable."
+            exit 1
+          fi
 
           checkout_matches() {
             local path="$1" expected="$2" head checkout_status

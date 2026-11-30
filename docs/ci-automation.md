@@ -486,6 +486,8 @@ changes the dispatched app checkout, including a script called by the
 post-deploy hook, or if the hook changes or removes the `.cpflow` support
 checkout. Keep both checkouts clean, write temporary files under
 `RUNNER_TEMP`, and leave `CONFIG_FILE_PATH` unset.
+Promotion also stops before copying if the hook changes which `cpln` or
+`cpflow` executable the workflow resolves.
 
 When a post-deploy hook is configured, promotion fails before health checks if
 cpflow found no workload image to update. After health checks pass, promotion

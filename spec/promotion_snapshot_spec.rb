@@ -50,6 +50,8 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         printf '%s\n' '{"digest":"#{digest}"}'
       BASH
       File.chmod(0o755, cpln)
+      cpflow = File.join(directory, "cpflow")
+      File.write(cpflow, "#!/bin/bash\nexit 0\n", mode: "w", perm: 0o755)
       output = File.join(directory, "github-output")
       extra_env = {
         "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "GITHUB_OUTPUT" => output,
@@ -62,7 +64,8 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
 
       expect(status).to be_success, stderr
       expect(File.readlines(output, chomp: true)).to contain_exactly(
-        "pinned_staging_image=#{image}", "post_deploy_hook_present=false", "rollback_cpln=#{cpln}"
+        "pinned_staging_image=#{image}", "post_deploy_hook_present=false",
+        "rollback_cpln=#{cpln}", "promotion_cpflow=#{cpflow}"
       )
     end
   end
@@ -94,6 +97,8 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         printf '%s\n' "$LIVE_WORKLOAD"
       BASH
       File.chmod(0o755, cpln)
+      cpflow = File.join(support_checkout, "cpflow")
+      File.write(cpflow, "#!/bin/bash\nexit 0\n", mode: "w", perm: 0o755)
       support_git = %w[git -C] + [support_checkout]
       expect(system(*support_git, "init", "-q")).to be true
       expect(system(*support_git, "add", ".")).to be true
@@ -105,12 +110,29 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         "PATH" => "#{support_checkout}:#{ENV.fetch('PATH')}",
         "BASH_ENV" => "/dev/null", "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
         "CONFIG_FILE_PATH" => nil, "APPROVED_CHECKOUT" => approved_checkout, "SUPPORT_CHECKOUT" => support_commit,
+        "PROMOTION_CPLN" => cpln, "PROMOTION_CPFLOW" => cpflow,
         "ROLLBACK_STATE" => JSON.generate(rails: { containers: containers }),
         "LIVE_WORKLOAD" => JSON.generate(spec: { containers: containers })
       }
       script = promotion_step("verify-production-after-hook").fetch("run")
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script, chdir: directory)
       expect(status).to be_success, stderr
+
+      Dir.mktmpdir do |hook_bin|
+        hook_env = env.merge("PATH" => "#{hook_bin}:#{env.fetch('PATH')}")
+        File.write(File.join(hook_bin, "other-tool"), "#!/bin/bash\nexit 0\n", mode: "w", perm: 0o755)
+        _, stderr, status = Open3.capture3(hook_env, "bash", stdin_data: script, chdir: directory)
+        expect(status).to be_success, stderr
+
+        %w[cpln cpflow].each do |name|
+          shadow = File.join(hook_bin, name)
+          File.write(shadow, "#!/bin/bash\nexit 97\n", mode: "w", perm: 0o755)
+          stdout, _, status = Open3.capture3(hook_env, "bash", stdin_data: script, chdir: directory)
+          expect(status).not_to be_success
+          expect(stdout).to include("The pre-deploy hook changed the Control Plane CLI or cpflow executable.")
+          File.delete(shadow)
+        end
+      end
 
       changed_files = [config_path, helper, manifest, "untracked", "generated-check.sh"]
       changed_files.each do |path|
