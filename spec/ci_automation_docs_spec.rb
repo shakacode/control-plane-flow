@@ -34,8 +34,12 @@ RSpec.describe "CI automation documentation" do # rubocop:disable RSpec/Describe
       "copies workflow templates in `lib/github_flow_templates/` into a target repo"
     )
     expect(normalized_documentation).to include(
-      "The actions that receive `CPLN_TOKEN_STAGING` come from `shakacode/control-plane-flow` at the commit " \
-      "the calling wrapper pins."
+      "The shared cpflow actions that receive `CPLN_TOKEN_STAGING` come from `shakacode/control-plane-flow` " \
+      "at the commit the calling wrapper pins."
+    )
+    expect(normalized_documentation).to include(
+      "Promotion hooks receive the staging token and use the production token as `CPLN_TOKEN`. " \
+      "They run from the approved app ref"
     )
     expect(normalized_documentation).to include("### Removing cpflow 6.0.0 action copies")
     expect(normalized_contributing).to include(

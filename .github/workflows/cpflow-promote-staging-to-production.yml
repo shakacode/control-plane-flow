@@ -136,6 +136,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout control-plane-flow actions
+        id: checkout-support
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -249,7 +250,8 @@ jobs:
 
           app = ARGV.fetch(0)
           requested_primary = ARGV.fetch(1, "").to_s.strip
-          data = YAML.safe_load(File.read(".controlplane/controlplane.yml"), aliases: true)
+          config = File.read(".controlplane/controlplane.yml")
+          data = YAML.safe_load(config, aliases: true)
           apps = data["apps"] || {}
           app_config = apps[app]
 
@@ -496,6 +498,14 @@ jobs:
           PREVIEW_PRODUCTION_COMMIT: ${{ needs.preview-promotion.outputs.production_commit }}
           CURRENT_STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
           CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
+          PRE_DEPLOY_HOOK_PRESENT: >-
+            ${{ hashFiles('.github/cpflow-hooks/promote-pre-deploy/action.yml',
+            '.github/cpflow-hooks/promote-pre-deploy/action.yaml') != '' }}
+          POST_DEPLOY_HOOK_PRESENT: >-
+            ${{ hashFiles('.github/cpflow-hooks/promote-post-deploy/action.yml',
+            '.github/cpflow-hooks/promote-post-deploy/action.yaml') != '' }}
+          CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
+          CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
         shell: bash
         run: |
           set -euo pipefail
@@ -514,6 +524,107 @@ jobs:
             exit 1
           fi
 
+          printf 'post_deploy_hook_present=%s\n' "$POST_DEPLOY_HOOK_PRESENT" >> "$GITHUB_OUTPUT"
+
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" || "$POST_DEPLOY_HOOK_PRESENT" == "true" ]]; then
+            if ! rollback_cpln="$(type -P cpln)" || [[ "$rollback_cpln" != /* || ! -x "$rollback_cpln" ]]; then
+              echo "::error::Could not resolve the installed Control Plane CLI for rollback."
+              exit 1
+            fi
+            printf 'rollback_cpln=%s\n' "$rollback_cpln" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" ]]; then
+            if ! promotion_cpflow="$(type -P cpflow)" || [[ "$promotion_cpflow" != /* || ! -x "$promotion_cpflow" ]]; then
+              echo "::error::Could not resolve the installed cpflow CLI."
+              exit 1
+            fi
+            printf 'promotion_cpflow=%s\n' "$promotion_cpflow" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" && "$CURRENT_STAGING_IMAGE" != *@* ]]; then
+            if ! staging_digest="$(CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln image get "$CURRENT_STAGING_IMAGE" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
+              ! [[ "$staging_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Could not pin the staging image before the pre-deploy hook."
+              exit 1
+            fi
+            printf 'pinned_staging_image=%s@%s\n' "$CURRENT_STAGING_IMAGE" "$staging_digest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run pre-deploy hook
+        id: pre-deploy-hook
+        if: >-
+          hashFiles('.github/cpflow-hooks/promote-pre-deploy/action.yml',
+          '.github/cpflow-hooks/promote-pre-deploy/action.yaml') != ''
+        uses: ./.github/cpflow-hooks/promote-pre-deploy
+        timeout-minutes: 10
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
+          CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          STAGING_APP_NAME: ${{ vars.STAGING_APP_NAME }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
+          PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
+          STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
+          CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
+
+      - name: Verify promotion inputs after pre-deploy hook
+        id: verify-production-after-hook
+        if: steps.pre-deploy-hook.outcome == 'success'
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          APPROVED_CHECKOUT: ${{ github.sha }}
+          SUPPORT_CHECKOUT: ${{ steps.checkout-support.outputs.commit }}
+          PROMOTION_CPLN: ${{ steps.verify-preview.outputs.rollback_cpln }}
+          PROMOTION_CPFLOW: ${{ steps.verify-preview.outputs.promotion_cpflow }}
+          ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "$(type -P cpln)" != "$PROMOTION_CPLN" || "$(type -P cpflow)" != "$PROMOTION_CPFLOW" ]]; then
+            echo "::error::The pre-deploy hook changed the Control Plane CLI or cpflow executable."
+            exit 1
+          fi
+
+          checkout_matches() {
+            local path="$1" expected="$2" head checkout_status
+            shift 2
+            [[ -e "$path/.git" ]] || return 1
+            head="$(git -C "$path" rev-parse HEAD)" || return 1
+            checkout_status="$(git -C "$path" status --porcelain=v1 --untracked-files=normal --ignored=matching --ignore-submodules=none -- "$@")" || return 1
+            [[ "$head" == "$expected" && -z "$checkout_status" ]]
+          }
+
+          if ! checkout_matches . "$APPROVED_CHECKOUT" . ':(top,exclude).cpflow'; then
+            echo "::error::The pre-deploy hook changed the app checkout. Keep the dispatched commit clean and write temporary files to RUNNER_TEMP."
+            exit 1
+          fi
+          if ! checkout_matches .cpflow "$SUPPORT_CHECKOUT" .; then
+            echo "::error::The pre-deploy hook changed the cpflow support checkout. Leave .cpflow in place and unchanged."
+            exit 1
+          fi
+
+          if [[ -n "${CONFIG_FILE_PATH+x}" ]]; then
+            echo "::error::The pre-deploy hook set CONFIG_FILE_PATH. Leave it unset so deployment and rollback cover the same workloads."
+            exit 1
+          fi
+
+          workload_names="$(jq -er 'keys[]' <<< "$ROLLBACK_STATE")"
+          while IFS= read -r workload_name; do
+            expected_images="$(jq -cS --arg name "$workload_name" '.[$name].containers' <<< "$ROLLBACK_STATE")"
+            current_images="$(cpln workload get "$workload_name" --gvc "$PRODUCTION_APP_NAME" --org "$CPLN_ORG_PRODUCTION" -o json |
+              jq -cS '.spec.containers | map({name, image})')"
+            if [[ "$current_images" != "$expected_images" ]]; then
+              echo "::error::Production workload '$workload_name' changed during the pre-deploy hook. Rerun promotion and review the new comparison."
+              exit 1
+            fi
+          done <<< "$workload_names"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -525,7 +636,7 @@ jobs:
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
-          STAGING_IMAGE: ${{ steps.staging-image.outputs.image }}
+          STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
         shell: bash
         run: |
           set -euo pipefail
@@ -551,7 +662,8 @@ jobs:
           fi
 
           staging_image_without_digest="${staging_image%%@*}"
-          if ! CPLN_TOKEN="${CPLN_TOKEN_STAGING}" cpln image get "${staging_image_without_digest}" --org "${CPLN_ORG_STAGING}" -o json >/dev/null; then
+          if [[ "${staging_image}" != *@* ]] &&
+            ! CPLN_TOKEN="${CPLN_TOKEN_STAGING}" cpln image get "${staging_image_without_digest}" --org "${CPLN_ORG_STAGING}" -o json >/dev/null; then
             echo "::error::Staging image '${STAGING_IMAGE}' was not found in org '${CPLN_ORG_STAGING}'; aborting promotion."
             exit 1
           fi
@@ -576,7 +688,8 @@ jobs:
           # production promotions cannot derive and publish the same next tag.
           # See the top-level concurrency group: cpflow-promote-staging-to-production.
           latest_number="$(
-            cpln image query --org "${CPLN_ORG_PRODUCTION}" --prop "name~${PRODUCTION_APP_NAME}:" --max 0 -o json |
+            CPLN_TOKEN="${CPLN_TOKEN_PRODUCTION}" cpln image query --org "${CPLN_ORG_PRODUCTION}" \
+              --prop "name~${PRODUCTION_APP_NAME}:" --max 0 -o json |
               jq -r --arg prefix "${PRODUCTION_APP_NAME}:" \
                 '[.items[].name | select(startswith($prefix)) | (try capture("^[^:]+:(?<number>[0-9]+)") catch empty) | .number | tonumber] | max // 0'
           )"
@@ -592,7 +705,10 @@ jobs:
 
           staging_registry="${CPLN_ORG_STAGING}.registry.cpln.io"
           production_registry="${CPLN_ORG_PRODUCTION}.registry.cpln.io"
-          source_image_ref="${staging_registry}/${STAGING_IMAGE}"
+          source_image_ref="${staging_registry}/${staging_image}"
+          if [[ "${staging_image}" == *@* ]]; then
+            source_image_ref="${staging_registry}/${staging_image_without_digest%:*}@${staging_image#*@}"
+          fi
           production_image_ref="${production_registry}/${production_image}"
 
           docker_config_dir="$(mktemp -d)"
@@ -649,9 +765,11 @@ jobs:
       - name: Deploy image to production
         id: deploy-production
         env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
           RELEASE_PHASE_FLAG: ${{ steps.release-phase.outputs.flag }}
+          POST_DEPLOY_HOOK_PRESENT: ${{ steps.verify-preview.outputs.post_deploy_hook_present == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -676,10 +794,16 @@ jobs:
           deploy_args+=(--org "${CPLN_ORG_PRODUCTION}" --verbose)
 
           cpflow deploy-image "${deploy_args[@]}"
+          if [[ "${POST_DEPLOY_HOOK_PRESENT:-false}" == "true" && ! -f "$CPFLOW_DEPLOYMENT_STARTED_FILE" ]]; then
+            echo "::error::No production workload image update started. Check the configured production workload images."
+            exit 1
+          fi
 
       - name: Wait for deployment health
         id: health-check
         uses: ./.cpflow/.github/actions/cpflow-wait-for-health
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
         with:
           workload_name: ${{ steps.workloads.outputs.primary }}
           app_name: ${{ vars.PRODUCTION_APP_NAME }}
@@ -688,6 +812,60 @@ jobs:
           interval_seconds: ${{ env.HEALTH_CHECK_INTERVAL }}
           accepted_statuses: ${{ env.HEALTH_CHECK_ACCEPTED_STATUSES }}
 
+      - name: Verify promoted image on the primary workload
+        id: verify-post-deploy-image
+        if: steps.verify-preview.outputs.post_deploy_hook_present == 'true'
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
+          PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          primary_workload="$(cpln workload get "$PRIMARY_WORKLOAD" --gvc "$PRODUCTION_APP_NAME" --org "$CPLN_ORG_PRODUCTION" -o json)"
+          if ! jq -e '.status.ready == true and .status.readyLatest == true' <<< "$primary_workload" >/dev/null; then
+            echo "::error::The primary production workload '$PRIMARY_WORKLOAD' does not report its latest deployment ready."
+            exit 1
+          fi
+
+          primary_images="$(jq -r '.spec.containers[].image // empty' <<< "$primary_workload")"
+          primary_app_image=""
+          while IFS= read -r image; do
+            image="${image#"/org/${CPLN_ORG_PRODUCTION}/image/"}"
+            if [[ "$image" == "$PRODUCTION_APP_NAME:"* || "$image" == "$PRODUCTION_APP_NAME@"* ]]; then
+              primary_app_image="${image%%@*}"
+              break
+            fi
+          done <<< "$primary_images"
+
+          if [[ -z "$PRODUCTION_IMAGE" || "$primary_app_image" != "$PRODUCTION_IMAGE" ]]; then
+            echo "::error::The primary production workload '$PRIMARY_WORKLOAD' is not using the promoted image."
+            exit 1
+          fi
+
+      - name: Run post-deploy hook
+        id: post-deploy-hook
+        if: steps.verify-preview.outputs.post_deploy_hook_present == 'true'
+        uses: ./.github/cpflow-hooks/promote-post-deploy
+        timeout-minutes: 10
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
+          CPLN_ORG_STAGING: ${{ steps.cpln-orgs.outputs.staging }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          STAGING_APP_NAME: ${{ vars.STAGING_APP_NAME }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
+          PRIMARY_WORKLOAD: ${{ steps.workloads.outputs.primary }}
+          STAGING_IMAGE: ${{ steps.verify-preview.outputs.pinned_staging_image || steps.staging-image.outputs.image }}
+          CURRENT_PRODUCTION_IMAGE: ${{ steps.capture-current.outputs.current_image }}
+          PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
+          STAGING_COMMIT: ${{ steps.copy-image.outputs.staging_commit }}
+          PRODUCTION_ENDPOINT: ${{ steps.health-check.outputs.endpoint }}
+
       - name: Roll back on failure
         if: >-
           failure() &&
@@ -695,6 +873,8 @@ jobs:
           steps.capture-current.outputs.rollback_state != '' &&
           steps.capture-current.outputs.rollback_state != '{}'
         env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          ROLLBACK_CPLN: ${{ steps.verify-preview.outputs.rollback_cpln || 'cpln' }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -712,7 +892,7 @@ jobs:
 
           while IFS=$'\t' read -r workload_name previous_containers; do
             rollback_args=()
-            if ! current_names="$(cpln workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json | jq -c '.spec.containers | map(.name)')"; then
+            if ! current_names="$("$ROLLBACK_CPLN" workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json | jq -c '.spec.containers | map(.name)')"; then
               echo "::warning::Could not retrieve current containers for workload '${workload_name}'; skipping rollback for this workload." >&2
               rollback_failures=$((rollback_failures + 1))
               continue
@@ -739,7 +919,7 @@ jobs:
               rollback_args+=(--set "spec.containers.${container_name}.image=${image}")
             done <<< "${rollback_container_entries}"
 
-            if ! cpln workload update "${workload_name}" \
+            if ! "$ROLLBACK_CPLN" workload update "${workload_name}" \
               --gvc "${PRODUCTION_APP_NAME}" \
               --org "${CPLN_ORG_PRODUCTION}" \
               "${rollback_args[@]}"; then
@@ -760,6 +940,8 @@ jobs:
           steps.capture-current.outputs.rollback_state != '' &&
           steps.capture-current.outputs.rollback_state != '{}'
         env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          ROLLBACK_CPLN: ${{ steps.verify-preview.outputs.rollback_cpln || 'cpln' }}
           ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -787,7 +969,7 @@ jobs:
               set -euo pipefail
               ready=false
               for attempt in $(seq 1 "${ROLLBACK_READINESS_RETRIES}"); do
-                workload_status="$(cpln workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)"
+                workload_status="$("$ROLLBACK_CPLN" workload get "${workload_name}" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)"
                 deployment_ready="$(echo "${workload_status}" | jq -r '.status.ready // false')"
                 latest_ready="$(echo "${workload_status}" | jq -r '.status.readyLatest // false')"
                 if [[ "${deployment_ready}" == "true" && "${latest_ready}" == "true" ]]; then
@@ -828,6 +1010,7 @@ jobs:
       - name: Promotion summary
         if: always()
         env:
+          JOB_STATUS: ${{ job.status }}
           HEALTHY: ${{ steps.health-check.outputs.healthy }}
           PREVIOUS_IMAGE: ${{ steps.capture-current.outputs.current_image }}
           PREVIOUS_VERSION: ${{ steps.capture-current.outputs.current_version }}
@@ -837,17 +1020,15 @@ jobs:
           {
             echo "## Promotion Summary"
             echo
-            if [[ "${HEALTHY}" == "true" ]]; then
+            if [[ "${JOB_STATUS}" == "success" && "${HEALTHY}" == "true" ]]; then
               echo "✅ Status: deployment successful"
-              deployed_image="${COPIED_IMAGE}"
+              echo "Deployed image: \`${COPIED_IMAGE}\`"
             else
               echo "❌ Status: deployment failed"
-              deployed_image="${PREVIOUS_IMAGE}"
             fi
             echo
             echo "Previous image: \`${PREVIOUS_IMAGE}\`"
             echo "Previous version: ${PREVIOUS_VERSION}"
-            echo "Deployed image: \`${deployed_image}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   create-github-release:
