@@ -453,6 +453,9 @@ Each hook step has a 10-minute timeout. A timeout fails the hook unless the
 timed-out internal step uses `continue-on-error: true`. Reserve that setting for
 best-effort work such as notifications. The 45-minute job limit still applies,
 so keep hooks short enough to leave time for rollback.
+Run any check that should block promotion or trigger rollback within the hook
+step. GitHub Actions runs deferred cleanup from nested actions after the
+promotion steps, so a failure in that cleanup comes too late for rollback.
 
 Both hooks receive these environment variables.
 
@@ -504,8 +507,9 @@ To upgrade an existing workflow, prepare any older validator for replacement
 as described in [Preserving downstream validation](#preserving-downstream-validation).
 Run `cpflow update-github-actions --workflows cpflow-promote-staging-to-production.yml`
 and review the generated workflow diff. Generation and updates leave hook files
-in place. Use `bin/test-cpflow-github-flow` to check hook directory names,
-parse the manifests, and verify the required step fields before promotion.
+in place. The generated `bin/test-cpflow-github-flow` allows only the two
+named hook directories under `.github/cpflow-hooks/`. It also parses their
+manifests and verifies the required step fields.
 GitHub validates the full action schema when it loads the manifest.
 
 ### Production Promotion Safety
