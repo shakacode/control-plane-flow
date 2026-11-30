@@ -698,13 +698,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       "a malformed hook manifest" => ["promote-post-deploy", "name: [unclosed\n"],
       "an incomplete composite manifest" => [
         "promote-pre-deploy", "name: Hook\ndescription: Check production\nruns:\n  using: composite\n"
-      ],
-      "an empty composite step" => [
-        "promote-post-deploy", "name: Hook\ndescription: Check production\nruns:\n  using: composite\n  steps: [{}]\n"
-      ],
-      "a repository action without a ref" => [
-        "promote-post-deploy",
-        "name: Hook\ndescription: Check production\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout\n"
       ]
     }.each do |label, (name, contents)|
       it "rejects #{label}" do

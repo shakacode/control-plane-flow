@@ -512,7 +512,8 @@ Run `cpflow update-github-actions --workflows cpflow-promote-staging-to-producti
 and review the generated workflow diff. Generation and updates leave hook files
 in place. The generated `bin/test-cpflow-github-flow` allows only the two
 named hook directories under `.github/cpflow-hooks/`. It also parses their
-manifests and verifies the required step fields.
+manifests and checks that each defines a composite action with steps.
+GitHub Actions validates the individual steps when it loads the hook.
 GitHub validates the full action schema when it loads the manifest.
 
 ### Production Promotion Safety

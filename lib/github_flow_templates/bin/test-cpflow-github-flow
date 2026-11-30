@@ -45,19 +45,6 @@ if File.exist?(hook_root) || File.symlink?(hook_root)
       abort "#{path} must define a composite action with at least one step"
     end
 
-    steps.each.with_index(1) do |step, index|
-      keys = step.is_a?(Hash) ? %w[uses run shell] & step.keys : []
-      valid = case keys
-              when ["uses"]
-                uses = step["uses"]
-                uses.is_a?(String) && uses.match?(%r{\A(?:\./\S*|docker://\S+|[^/@\s]+/[^@\s]+@[^@\s]+)\z})
-              when %w[run shell]
-                run, shell = step.values_at("run", "shell")
-                [String, Numeric, TrueClass, FalseClass].any? { |type| run.is_a?(type) } &&
-                  shell.is_a?(String) && !shell.strip.empty?
-              end
-      abort "#{path}: step #{index} must use an action reference or specify both run and shell" unless valid
-    end
     hook_manifests << path
   end
 end
