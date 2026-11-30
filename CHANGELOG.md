@@ -16,6 +16,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 - **Production promotion skips staging and production environment variable name checks by default.** Set `ENV_PARITY_CHECK=true` before updating the promotion workflow to keep the previous check.
 
+### Fixed
+
+- **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release.
+
 ## [6.1.0] - 2026-11-15
 
 ### Added
