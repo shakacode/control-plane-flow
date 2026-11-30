@@ -16,6 +16,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 - **Production promotion supports optional pre-deploy and post-deploy hooks.** App teams can keep checks and smoke tests under `.github/cpflow-hooks/` across workflow updates. A failed post-deploy hook fails promotion and triggers the existing rollback path.
 
+### Fixed
+
+- **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release.
+
 ## [6.1.0] - 2026-11-15
 
 ### Added
