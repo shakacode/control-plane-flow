@@ -73,6 +73,17 @@ describe Command::AiGithubFlowPrompt, :enable_validations, :without_config_file 
     expect(documentation[/```text\n(.*?)```/m, 1]).to eq(described_class.text)
   end
 
+  # Issue #515: minimal containers and cron jobs run without a UTF-8 locale.
+  it "renders a prompt containing non-ASCII characters without a UTF-8 locale" do
+    prompt_path = playground.join("prompt.txt")
+    prompt_path.write("Déployez l’app%<prefix_note>s — ✓\n", encoding: "UTF-8")
+    stub_const("#{described_class}::PROMPT_PATH", prompt_path.to_s)
+
+    text = with_external_encoding(Encoding::US_ASCII) { described_class.text(app_prefix: "demo") }
+
+    expect(text).to eq("Déployez l’app (`demo`) — ✓\n")
+  end
+
   it "skips startup checks for the local-only prompt command" do
     inside_dir(playground) do
       result = run_cpflow_command(described_class::NAME)

@@ -912,6 +912,28 @@ describe Command::Generate, :enable_validations, :without_config_file do
         expect(dockerignore_path.read).to include("config/master.key")
       end
     end
+
+    it "keeps an accented SQLite exclusion once and substitutes it into the generated files" do
+      GENERATOR_PLAYGROUND_PATH.join("config/database.yml").write(<<~YAML, encoding: "UTF-8")
+        production:
+          adapter: sqlite3
+          database: db/café.sqlite3
+      YAML
+      GENERATOR_PLAYGROUND_PATH.join(".dockerignore").write(<<~IGNORE, encoding: "UTF-8")
+        /db/café.sqlite3
+        /db/café.sqlite3-wal
+        /db/café.sqlite3-shm
+        /db/café.sqlite3-journal
+      IGNORE
+
+      inside_dir(GENERATOR_PLAYGROUND_PATH) do
+        with_external_encoding(Encoding::US_ASCII) { Cpflow::Cli.start([described_class::NAME]) }
+
+        expect(dockerignore_path.read(encoding: "UTF-8").lines(chomp: true).count("/db/café.sqlite3")).to eq(1)
+        # Shellwords escapes the non-ASCII character in the generated setup call.
+        expect(entrypoint_path.read(encoding: "UTF-8")).to include('prepare_sqlite_database /app/db/caf\\é.sqlite3')
+      end
+    end
   end
 
   context "when React on Rails auto bundle generation is commented out" do

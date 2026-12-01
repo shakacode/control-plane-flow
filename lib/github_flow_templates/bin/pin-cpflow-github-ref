@@ -86,8 +86,8 @@ if workflow_paths.empty?
   exit 1
 end
 
-# Compute every update before writing any file, so a failure cannot leave some
-# workflows on the new ref and others on the old one.
+# Compute every update before writing any file, so a read or encoding failure
+# cannot leave some workflows on the new ref and others on the old one.
 updates = workflow_paths.filter_map do |path|
   text = File.read(path, encoding: "UTF-8")
   production_setup_ref_pattern =

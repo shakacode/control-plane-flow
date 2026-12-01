@@ -19,7 +19,7 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 ### Fixed
 
 - **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release.
-- **cpflow works without a UTF-8 locale.** Minimal containers, cron jobs, and sandboxed shells no longer crash with `invalid byte sequence in US-ASCII` when `cpflow generate`, `cpflow github-flow-readiness`, or `bin/pin-cpflow-github-ref` reads a file with non-ASCII characters. The pin helper now writes no workflow until every one is updated, so a failure cannot leave workflows on different refs.
+- **cpflow works without a UTF-8 locale.** Minimal containers, cron jobs, and sandboxed shells no longer crash with `invalid byte sequence in US-ASCII` when `cpflow generate`, `cpflow github-flow-readiness`, or `bin/pin-cpflow-github-ref` reads a file with non-ASCII characters. The pin helper now updates every workflow in memory before writing any, so a read or encoding failure cannot leave workflows on different refs.
 
 ## [6.1.0] - 2026-11-15
 

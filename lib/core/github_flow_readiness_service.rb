@@ -116,7 +116,7 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     @package_json_parse_error = false
     return @parsed_package_json = nil unless package_json_path.file?
 
-    @parsed_package_json = JSON.parse(package_json_path.read)
+    @parsed_package_json = JSON.parse(package_json_path.read(encoding: "UTF-8"))
   rescue JSON::ParserError
     @package_json_parse_error = true
     @parsed_package_json = nil
@@ -421,7 +421,7 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   # checks run against untrusted project trees, so we keep the trust boundary at "parse the
   # lockfile only" — no Ruby from the user's repo is ever executed here.
   def parse_gem_dependencies(lockfile_path)
-    parser = Bundler::LockfileParser.new(lockfile_path.read)
+    parser = Bundler::LockfileParser.new(lockfile_path.read(encoding: "UTF-8"))
     parser.dependencies.values.map do |dependency|
       spec = parser.specs.find { |locked_spec| locked_spec.name == dependency.name }
       build_gem_dependency(dependency, source: spec&.source)
