@@ -96,14 +96,14 @@ runs:
           esac
         }
 
-        # cpln prints API errors to stderr as JSON ending in "status": 404 or similar,
-        # after any warning lines. Prints the last numeric status, or nothing for
-        # plain-text failures such as network errors.
+        # Prints the HTTP status only when stderr is exactly cpln's API error,
+        # e.g. [{"message": "...", "status": 404}]. Anything else, such as a network
+        # error or extra output, prints nothing, so the caller retries it.
         cpln_error_status() {
-          printf '%s\n' "$1" |
-            grep -oE '"status"[[:space:]]*:[[:space:]]*[0-9]{3}([^0-9]|$)' |
-            tail -n 1 |
-            grep -oE '[0-9]{3}' || true
+          printf '%s' "$1" |
+            jq -rs 'if length == 1 and (.[0] | type) == "array" and (.[0][0].status | type) == "number"
+                    and (.[0][0].status | . == floor and . >= 100 and . < 600)
+                    then .[0][0].status else empty end' 2>/dev/null || true
         }
 
         workload_read=false

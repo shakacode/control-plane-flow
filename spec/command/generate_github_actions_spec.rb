@@ -2364,23 +2364,25 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         cpln_api_error(503, "Service Unavailable", id: "a4040000-0000-4000-8000-000000000404"),
         cpln_api_error(429, "Too Many Requests"),
         "Error: connect ETIMEDOUT 203.0.113.10:443",
-        # A string status is not an API status, even when it reads 404.
+        # Only cpln's exact error JSON with an integer status is classified; anything else is retried.
         cpln_api_error("404\n", "SECRET-MARKER\n::error::injected"),
-        # The real error follows any warning lines, so its status wins.
-        "[WARN] cached response {\"status\": 404}\n#{cpln_api_error(502, 'Bad Gateway')}"
+        cpln_api_error(404.5, "Malformed"),
+        "[WARN] cached response {\"status\": 404}\nError: connect ETIMEDOUT",
+        "[WARN] cached response\n#{cpln_api_error(404, 'Not Found')}"
       ]
 
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
         workload_errors: workload_errors,
-        max_retries: 6
+        max_retries: 8
       )
 
       expect(status).to be_success, "#{stdout}\n#{stderr}"
-      expect(workload_get_count).to eq(6)
-      expect(stdout.scan("Could not read workload 'rails'").size).to eq(5)
-      expect(stdout).to include("(HTTP 503)", "(HTTP 429)", "(HTTP status unavailable)", "(HTTP 502)")
+      expect(workload_get_count).to eq(8)
+      expect(stdout.scan("Could not read workload 'rails'").size).to eq(7)
+      expect(stdout).to include("(HTTP 503)", "(HTTP 429)")
+      expect(stdout.scan("(HTTP status unavailable)").size).to eq(5)
       expect(stdout + stderr).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=true")
@@ -2403,13 +2405,12 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     end
 
     it "reports a missing workload on the first 404 without retrying or logging the CLI response" do
-      not_found = cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails SECRET-MARKER")
-
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
-        # Warnings can precede the JSON error on stderr, even ones that mention a status.
-        workload_errors: ["[WARN] (node:4242) previous response {\"status\": 429}\n#{not_found}"],
+        workload_errors: [
+          cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails SECRET-MARKER")
+        ],
         max_retries: 3
       )
 
@@ -2427,8 +2428,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
           workload_json: ready_workload_json,
           deployments_json: { "items" => [] },
-          # An object-shaped error carries the status the same way.
-          workload_errors: [JSON.generate("message" => "user SECRET-MARKER is not granted [view]", "status" => code)],
+          workload_errors: [cpln_api_error(code, "/org/<system>/user/SECRET-MARKER is not granted [view]")],
           max_retries: 3
         )
 
