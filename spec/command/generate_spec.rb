@@ -889,6 +889,31 @@ describe Command::Generate, :enable_validations, :without_config_file do
     end
   end
 
+  # Issue #515: minimal containers and cron jobs run without a UTF-8 locale.
+  context "when project files contain non-ASCII characters and the process has no UTF-8 locale" do
+    before do
+      FileUtils.mkdir_p(GENERATOR_PLAYGROUND_PATH.join("config/initializers"))
+      GENERATOR_PLAYGROUND_PATH.join("config/initializers/react_on_rails.rb").write(<<~RUBY, encoding: "UTF-8")
+        # Configuración — React on Rails
+        ReactOnRails.configure do |config|
+          config.auto_load_bundle = true # ✓ génère les packs
+        end
+      RUBY
+      GENERATOR_PLAYGROUND_PATH.join(".dockerignore").write("# Café ✅\nnode_modules\n", encoding: "UTF-8")
+    end
+
+    it "generates the config, keeps the existing .dockerignore, and detects auto bundle generation" do
+      inside_dir(GENERATOR_PLAYGROUND_PATH) do
+        with_external_encoding(Encoding::US_ASCII) { Cpflow::Cli.start([described_class::NAME]) }
+
+        expect(rails_template_path.read(encoding: "UTF-8")).to include('image: "{{APP_IMAGE_LINK}}"')
+        expect(dockerfile_path.read).to include("bundle exec rake react_on_rails:generate_packs")
+        expect(dockerignore_path.read(encoding: "UTF-8")).to start_with("# Café ✅\nnode_modules\n")
+        expect(dockerignore_path.read).to include("config/master.key")
+      end
+    end
+  end
+
   context "when React on Rails auto bundle generation is commented out" do
     before do
       FileUtils.mkdir_p(GENERATOR_PLAYGROUND_PATH.join("config/initializers"))

@@ -8,7 +8,7 @@ module Command
       Array(file_paths).each do |path|
         next unless File.file?(path)
 
-        contents = File.read(path)
+        contents = File.read(path, encoding: "UTF-8")
         updated_contents = replacements.reduce(contents) do |memo, (placeholder, value)|
           # Block form avoids regex-style back-reference interpretation (\1, \&, \\) in `value`.
           memo.gsub(placeholder) { value }
