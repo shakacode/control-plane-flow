@@ -934,6 +934,22 @@ describe Command::Generate, :enable_validations, :without_config_file do
         expect(entrypoint_path.read(encoding: "UTF-8")).to include('prepare_sqlite_database /app/db/caf\\é.sqlite3')
       end
     end
+
+    it "matches a non-ASCII entry from the bundled .dockerignore template against the project's" do
+      Dir.mktmpdir("cpflow-generator-source") do |source_root|
+        FileUtils.cp_r(Dir[Command::Generator.source_root.join("generator_templates*").to_s], source_root)
+        File.write(File.join(source_root, "generator_templates/.dockerignore"), "/vendor/café\n",
+                   mode: "a", encoding: "UTF-8")
+        allow(Command::Generator).to receive(:source_root).and_return(Pathname.new(source_root))
+        GENERATOR_PLAYGROUND_PATH.join(".dockerignore").write("/vendor/café\n", encoding: "UTF-8")
+
+        inside_dir(GENERATOR_PLAYGROUND_PATH) do
+          with_external_encoding(Encoding::US_ASCII) { Cpflow::Cli.start([described_class::NAME]) }
+
+          expect(dockerignore_path.read(encoding: "UTF-8").lines(chomp: true).count("/vendor/café")).to eq(1)
+        end
+      end
+    end
   end
 
   context "when React on Rails auto bundle generation is commented out" do

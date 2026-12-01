@@ -99,12 +99,12 @@ updates = workflow_paths.filter_map do |path|
             .gsub(production_setup_ref_pattern) { "#{Regexp.last_match(1)}#{annotated_ref}" }
             .gsub(CPFLOW_CHECKOUT_REF_PATTERN) { "#{Regexp.last_match(1)}#{annotated_ref}" }
 
-  [path, updated] unless updated == text
+  [path, updated, Pathname.new(path).relative_path_from(root).to_s] unless updated == text
 end
 
-changed = updates.map do |path, updated|
+changed = updates.map do |path, updated, relative_path|
   File.write(path, updated)
-  Pathname.new(path).relative_path_from(root).to_s
+  relative_path
 end
 
 puts "Pinned cpflow GitHub ref to #{ref}"

@@ -793,6 +793,20 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(generated_tree_snapshot).to eq(snapshot)
     end
 
+    it "writes no workflow when a workflow filename is not valid UTF-8" do
+      # Sorts first, so the old write-then-name loop wrote it before failing on its name.
+      playground.join(".github/workflows/cpflow-a\xFF.yml".b).write(
+        "uses: shakacode/control-plane-flow/.github/workflows/foo.yml@v1\n"
+      )
+      snapshot = generated_tree_snapshot
+
+      _stdout, stderr, status = Open3.capture3(pin_cpflow_ref_path.to_s, "a" * 40, "--version", "v6.0.0")
+
+      expect(status).not_to be_success
+      expect(stderr).to include("invalid byte sequence")
+      expect(generated_tree_snapshot).to eq(snapshot)
+    end
+
     it "keeps tag and explicit moving-ref compatibility" do
       expect(Open3.capture3(pin_cpflow_ref_path.to_s, "v6.0.0.rc.0").last).to be_success
       expect(Open3.capture3(pin_cpflow_ref_path.to_s, "--allow-moving-ref", "feature/test").last).to be_success
