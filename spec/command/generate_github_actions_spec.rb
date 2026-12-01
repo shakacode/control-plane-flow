@@ -151,7 +151,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     shared_action_path("cpflow-wait-for-health")
   end
 
-  def run_wait_for_health_action( # rubocop:disable Metrics/MethodLength
+  def run_wait_for_health_action( # rubocop:disable Metrics/MethodLength, Metrics/ParameterLists
     workload_json:,
     deployments_json:,
     deployments_error: "",
@@ -238,8 +238,8 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       }
       stdout, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
 
-      @workload_get_count = workload_get_count_path.exist? ? workload_get_count_path.read.to_i : 0
-      [stdout, stderr, status, output_path.exist? ? output_path.read : ""]
+      workload_get_count = workload_get_count_path.exist? ? workload_get_count_path.read.to_i : 0
+      [stdout, stderr, status, output_path.exist? ? output_path.read : "", workload_get_count]
     end
   end
 
@@ -2348,7 +2348,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       JSON.pretty_generate([{ "message" => message, "id" => id, "status" => status }])
     end
 
-    let(:ready_workload_json) do
+    def ready_workload_json
       {
         "status" => {
           "ready" => true,
@@ -2366,7 +2366,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         "Error: connect ETIMEDOUT 203.0.113.10:443"
       ]
 
-      stdout, stderr, status, outputs = run_wait_for_health_action(
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
         workload_errors: workload_errors,
@@ -2374,7 +2374,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       )
 
       expect(status).to be_success, "#{stdout}\n#{stderr}"
-      expect(@workload_get_count).to eq(4)
+      expect(workload_get_count).to eq(4)
       expect(stdout.scan("Could not read workload 'rails'").size).to eq(3)
       expect(stdout).to include("HTTP 503", "rate limited", "request timeout")
       expect(stdout).not_to include("resource not found")
@@ -2384,7 +2384,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     end
 
     it "fails without the missing-workload diagnosis when lookups keep failing transiently" do
-      stdout, stderr, status, outputs = run_wait_for_health_action(
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
         workload_errors: Array.new(2) { cpln_api_error(500, "Internal Server Error") },
@@ -2392,22 +2392,24 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       )
 
       expect(status).not_to be_success
-      expect(@workload_get_count).to eq(2)
+      expect(workload_get_count).to eq(2)
       expect(stdout.scan("Could not read workload 'rails'").size).to eq(2)
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=false")
     end
 
     it "reports a missing workload on the first 404 without retrying" do
-      stdout, stderr, status, outputs = run_wait_for_health_action(
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
-        workload_errors: [cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails does not exist")],
+        workload_errors: [
+          cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails does not exist")
+        ],
         max_retries: 3
       )
 
       expect(status).not_to be_success
-      expect(@workload_get_count).to eq(1)
+      expect(workload_get_count).to eq(1)
       expect(stdout).not_to include("Could not read workload")
       expect(stderr).to include("Workload 'rails' not found in GVC 'hichee-review-9652'.")
       expect(stderr).to include("Set PRIMARY_WORKLOAD to the correct workload name.")
