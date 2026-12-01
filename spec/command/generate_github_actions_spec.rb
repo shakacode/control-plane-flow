@@ -2383,7 +2383,9 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(workload_get_count).to eq(9)
       expect(stdout.scan("Could not read workload 'rails'").size).to eq(8)
       expect(stdout).to include("(HTTP 503)", "(HTTP 429)")
-      expect(stdout.scan("(HTTP status unavailable)").size).to eq(6)
+      # The long 503.000... literal is still logged as a bounded "HTTP 503".
+      expect(stdout.scan("(HTTP 503)").size).to eq(2)
+      expect(stdout.scan("(HTTP status unavailable)").size).to eq(5)
       expect(stdout).not_to include("0000000000")
       expect(stdout + stderr).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
