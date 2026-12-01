@@ -102,8 +102,8 @@ runs:
         cpln_error_status() {
           printf '%s' "$1" |
             jq -rs 'if length == 1 and (.[0] | type) == "array" and (.[0][0].status | type) == "number"
-                    and (.[0][0].status | . == floor and . >= 100 and . < 600)
-                    then .[0][0].status else empty end' 2>/dev/null || true
+                    and (.[0][0].status | tostring | test("^[1-5][0-9]{2}$"))
+                    then .[0][0].status | tostring else empty end' 2>/dev/null || true
         }
 
         workload_read=false
@@ -201,7 +201,7 @@ runs:
         done
 
         if [[ "${workload_read}" != "true" ]]; then
-          echo "::error::Could not read workload '${CPFLOW_WORKLOAD_NAME}' from Control Plane in ${CPFLOW_MAX_RETRIES} attempts; see the warnings above." >&2
+          echo "::error::Could not read workload '${CPFLOW_WORKLOAD_NAME}' from Control Plane in ${CPFLOW_MAX_RETRIES} attempts; see the warnings above. If the workload may not exist, check PRIMARY_WORKLOAD." >&2
         fi
         echo "healthy=false" >> "$GITHUB_OUTPUT"
         exit 1

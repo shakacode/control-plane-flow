@@ -18,7 +18,7 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ### Fixed
 
-- **Deploy health checks retry transient Control Plane API failures.** A rate limit, timeout, or server error while reading the primary workload no longer ends the check with a misleading `PRIMARY_WORKLOAD` error; a real 404 still reports the workload as missing, and a 401 or 403 fails at once as an authorization error. [PR 556](https://github.com/shakacode/control-plane-flow/pull/556) by [Seif Eldin Mohamed Hussein](https://github.com/Seifeldin7).
+- **Deploy health checks retry transient Control Plane API failures.** A rate limit, timeout, or server error while reading the primary workload no longer ends the check with a misleading `PRIMARY_WORKLOAD` error; a 404 that `cpln` reports directly still fails at once as a missing workload, and a 401 or 403 as an authorization error. [PR 556](https://github.com/shakacode/control-plane-flow/pull/556) by [Seif Eldin Mohamed Hussein](https://github.com/Seifeldin7).
 - **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release.
 
 ## [6.1.0] - 2026-11-15

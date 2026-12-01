@@ -2367,6 +2367,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         # Only cpln's exact error JSON with an integer status is classified; anything else is retried.
         cpln_api_error("404\n", "SECRET-MARKER\n::error::injected"),
         cpln_api_error(404.5, "Malformed"),
+        "[{\"message\": \"Malformed\", \"status\": 503.#{'0' * 200}}]",
         "[WARN] cached response {\"status\": 404}\nError: connect ETIMEDOUT",
         "[WARN] cached response\n#{cpln_api_error(404, 'Not Found')}"
       ]
@@ -2375,14 +2376,15 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
         workload_errors: workload_errors,
-        max_retries: 8
+        max_retries: 9
       )
 
       expect(status).to be_success, "#{stdout}\n#{stderr}"
-      expect(workload_get_count).to eq(8)
-      expect(stdout.scan("Could not read workload 'rails'").size).to eq(7)
+      expect(workload_get_count).to eq(9)
+      expect(stdout.scan("Could not read workload 'rails'").size).to eq(8)
       expect(stdout).to include("(HTTP 503)", "(HTTP 429)")
-      expect(stdout.scan("(HTTP status unavailable)").size).to eq(5)
+      expect(stdout.scan("(HTTP status unavailable)").size).to eq(6)
+      expect(stdout).not_to include("0000000000")
       expect(stdout + stderr).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=true")
@@ -2400,7 +2402,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(workload_get_count).to eq(2)
       expect(stdout.scan("Could not read workload 'rails'").size).to eq(2)
       expect(stderr).to include("Could not read workload 'rails' from Control Plane in 2 attempts")
-      expect(stderr).not_to include("PRIMARY_WORKLOAD")
+      expect(stderr).not_to include("not found in GVC")
       expect(outputs).to include("healthy=false")
     end
 
