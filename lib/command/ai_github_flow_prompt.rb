@@ -28,7 +28,7 @@ module Command
     PROMPT_PATH = File.expand_path("ai_github_flow_prompt.txt", __dir__)
 
     def self.text(app_prefix: nil)
-      format(File.read(PROMPT_PATH), prefix_note: app_prefix ? " (`#{app_prefix}`)" : "")
+      format(File.read(PROMPT_PATH, encoding: "UTF-8"), prefix_note: app_prefix ? " (`#{app_prefix}`)" : "")
     end
 
     def call

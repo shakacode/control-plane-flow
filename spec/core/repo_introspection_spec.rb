@@ -278,4 +278,47 @@ RSpec.describe RepoIntrospection do
       end
     end
   end
+
+  # Issue #515: minimal containers and cron jobs run without a UTF-8 locale.
+  context "when the process has no UTF-8 locale" do
+    let(:root) { Dir.mktmpdir("cpflow-repo-introspection") }
+
+    around do |example|
+      with_external_encoding(Encoding::US_ASCII) { example.run }
+    end
+
+    after { FileUtils.remove_entry(root) }
+
+    def write_file(relative_path, contents)
+      path = File.join(root, relative_path)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, contents, encoding: "UTF-8")
+    end
+
+    it "reads a config/database.yml containing non-ASCII characters" do
+      write_file("config/database.yml", <<~YAML)
+        # Base de données — production
+        production:
+          adapter: sqlite3
+          database: db/production.sqlite3
+      YAML
+
+      expect(described_class.sqlite_database_in_production?(root)).to be(true)
+      expect(described_class.sqlite_database_paths_in_production(root)).to eq(["db/production.sqlite3"])
+      expect(described_class.unresolved_sqlite_database_paths_in_production?(root)).to be(false)
+      expect(described_class.dynamic_database_url_in_production?(root)).to be(false)
+    end
+
+    {
+      ".ruby-version" => "3.4.2 # ✓\n",
+      ".tool-versions" => "# café\nruby 3.4.2\n",
+      "Gemfile" => "# Gemfile — app\nruby \"3.4.2\"\n"
+    }.each do |file, contents|
+      it "reads the Ruby version from a #{file} containing non-ASCII characters" do
+        write_file(file, contents)
+
+        expect(described_class.inferred_ruby_version_string(root)).to eq("3.4.2")
+      end
+    end
+  end
 end
