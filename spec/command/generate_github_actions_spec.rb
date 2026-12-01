@@ -2363,22 +2363,24 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         # The request ID contains "404", which must not read as a missing workload.
         cpln_api_error(503, "Service Unavailable", id: "a4040000-0000-4000-8000-000000000404"),
         cpln_api_error(429, "Too Many Requests"),
-        "Error: connect ETIMEDOUT 203.0.113.10:443"
+        "Error: connect ETIMEDOUT 203.0.113.10:443",
+        # Only a three-digit status is echoed; anything else falls back to a bounded summary.
+        cpln_api_error("SECRET-MARKER\n::error::injected", "Bad Gateway")
       ]
 
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
         workload_errors: workload_errors,
-        max_retries: 4
+        max_retries: 5
       )
 
       expect(status).to be_success, "#{stdout}\n#{stderr}"
-      expect(workload_get_count).to eq(4)
-      expect(stdout.scan("Could not read workload 'rails'").size).to eq(3)
-      expect(stdout).to include("HTTP 503", "rate limited", "request timeout")
+      expect(workload_get_count).to eq(5)
+      expect(stdout.scan("Could not read workload 'rails'").size).to eq(4)
+      expect(stdout).to include("HTTP 503", "rate limited", "request timeout", "CLI error (details suppressed")
       expect(stdout).not_to include("resource not found")
-      expect(stdout).not_to include("203.0.113.10")
+      expect(stdout).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=true")
     end
@@ -2398,13 +2400,14 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(outputs).to include("healthy=false")
     end
 
-    it "reports a missing workload on the first 404 without retrying" do
+    it "reports a missing workload on the first 404 without retrying or logging the CLI response" do
+      not_found = cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails SECRET-MARKER")
+
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
-        workload_errors: [
-          cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails does not exist")
-        ],
+        # Node can print warnings to stderr ahead of the JSON error.
+        workload_errors: ["(node:4242) [DEP0040] DeprecationWarning: punycode is deprecated.\n#{not_found}"],
         max_retries: 3
       )
 
@@ -2413,7 +2416,23 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(stdout).not_to include("Could not read workload")
       expect(stderr).to include("Workload 'rails' not found in GVC 'hichee-review-9652'.")
       expect(stderr).to include("Set PRIMARY_WORKLOAD to the correct workload name.")
-      expect(stderr).to include("workload/rails does not exist")
+      expect(stdout + stderr).not_to include("SECRET-MARKER")
+      expect(outputs).to include("healthy=false")
+    end
+
+    it "fails on the first authorization error without retrying" do
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
+        workload_json: ready_workload_json,
+        deployments_json: { "items" => [] },
+        workload_errors: [cpln_api_error(403, "/org/<system>/user/SECRET-MARKER is not granted [view]")],
+        max_retries: 3
+      )
+
+      expect(status).not_to be_success
+      expect(workload_get_count).to eq(1)
+      expect(stderr).to include("Control Plane denied access to workload 'rails'", "Check that CPLN_TOKEN can view it.")
+      expect(stderr).not_to include("PRIMARY_WORKLOAD")
+      expect(stdout + stderr).not_to include("SECRET-MARKER")
       expect(outputs).to include("healthy=false")
     end
 
