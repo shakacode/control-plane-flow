@@ -2364,10 +2364,10 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         cpln_api_error(503, "Service Unavailable", id: "a4040000-0000-4000-8000-000000000404"),
         cpln_api_error(429, "Too Many Requests"),
         "Error: connect ETIMEDOUT 203.0.113.10:443",
-        # Only a three-digit status is echoed; anything else falls back to a bounded summary.
-        cpln_api_error("SECRET-MARKER\n::error::injected", "Bad Gateway"),
         # A string status is not an API status, even when it reads 404.
-        cpln_api_error("404\n", "Malformed")
+        cpln_api_error("404\n", "SECRET-MARKER\n::error::injected"),
+        # The real error follows any warning lines, so its status wins.
+        "[WARN] cached response {\"status\": 404}\n#{cpln_api_error(502, 'Bad Gateway')}"
       ]
 
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
@@ -2380,8 +2380,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(status).to be_success, "#{stdout}\n#{stderr}"
       expect(workload_get_count).to eq(6)
       expect(stdout.scan("Could not read workload 'rails'").size).to eq(5)
-      expect(stdout).to include("HTTP 503", "rate limited", "request timeout", "CLI error (details suppressed")
-      expect(stdout).not_to include("resource not found")
+      expect(stdout).to include("(HTTP 503)", "(HTTP 429)", "(HTTP status unavailable)", "(HTTP 502)")
       expect(stdout + stderr).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=true")
@@ -2409,8 +2408,8 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
-        # Warnings can precede the JSON error on stderr, including bracketed ones.
-        workload_errors: ["[WARN] (node:4242) DeprecationWarning: punycode is deprecated.\n#{not_found}"],
+        # Warnings can precede the JSON error on stderr, even ones that mention a status.
+        workload_errors: ["[WARN] (node:4242) previous response {\"status\": 429}\n#{not_found}"],
         max_retries: 3
       )
 
