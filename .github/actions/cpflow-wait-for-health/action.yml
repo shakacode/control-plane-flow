@@ -96,15 +96,48 @@ runs:
           esac
         }
 
+        # Prints the HTTP status only when stderr is exactly cpln's API error,
+        # e.g. [{"message": "...", "status": 404}]. Anything else, such as a network
+        # error or extra output, prints nothing, so the caller retries it.
+        cpln_error_status() {
+          printf '%s' "$1" |
+            jq -rs 'if length == 1 and (.[0] | type) == "array" and (.[0][0].status | type) == "number"
+                    and (.[0][0].status | . == floor and . >= 100 and . < 600)
+                    then .[0][0].status | floor | tostring else empty end' 2>/dev/null || true
+        }
+
+        workload_read=false
         for attempt in $(seq 1 "${CPFLOW_MAX_RETRIES}"); do
           echo "Health check attempt ${attempt}/${CPFLOW_MAX_RETRIES}"
 
-          if ! workload_json="$(cpln workload get "${CPFLOW_WORKLOAD_NAME}" --gvc "${CPFLOW_APP_NAME}" --org "${CPFLOW_ORG}" -o json 2>&1)"; then
-            echo "::error::Workload '${CPFLOW_WORKLOAD_NAME}' not found in GVC '${CPFLOW_APP_NAME}'. Set PRIMARY_WORKLOAD to the correct workload name." >&2
-            printf '%s\n' "${workload_json}" >&2
-            echo "healthy=false" >> "$GITHUB_OUTPUT"
-            exit 1
+          workload_stderr="$(mktemp)"
+          if ! workload_json="$(cpln workload get "${CPFLOW_WORKLOAD_NAME}" --gvc "${CPFLOW_APP_NAME}" --org "${CPFLOW_ORG}" -o json 2>"${workload_stderr}")"; then
+            workload_error="$(<"${workload_stderr}")"
+            rm -f "${workload_stderr}"
+
+            workload_error_status="$(cpln_error_status "${workload_error}")"
+            case "${workload_error_status}" in
+              404)
+                echo "::error::Workload '${CPFLOW_WORKLOAD_NAME}' not found in GVC '${CPFLOW_APP_NAME}'. Set PRIMARY_WORKLOAD to the correct workload name." >&2
+                echo "healthy=false" >> "$GITHUB_OUTPUT"
+                exit 1
+                ;;
+              401|403)
+                echo "::error::Control Plane denied access to workload '${CPFLOW_WORKLOAD_NAME}' in GVC '${CPFLOW_APP_NAME}' (org '${CPFLOW_ORG}'). Check that CPLN_TOKEN can view it." >&2
+                echo "healthy=false" >> "$GITHUB_OUTPUT"
+                exit 1
+                ;;
+            esac
+
+            # Rate limits, timeouts, and server errors are often transient; retry them.
+            echo "::warning::Could not read workload '${CPFLOW_WORKLOAD_NAME}' (HTTP ${workload_error_status:-status unavailable})."
+            if [[ "${attempt}" -lt "${CPFLOW_MAX_RETRIES}" ]]; then
+              sleep "${CPFLOW_INTERVAL_SECONDS}"
+            fi
+            continue
           fi
+          rm -f "${workload_stderr}"
+          workload_read=true
 
           workload_ready="$(echo "${workload_json}" | jq -r '.status.ready // false')"
           latest_ready="$(echo "${workload_json}" | jq -r '.status.readyLatest // false')"
@@ -167,5 +200,8 @@ runs:
           fi
         done
 
+        if [[ "${workload_read}" != "true" ]]; then
+          echo "::error::Could not read workload '${CPFLOW_WORKLOAD_NAME}' from Control Plane in ${CPFLOW_MAX_RETRIES} attempts; see the warnings above. If the workload may not exist, check PRIMARY_WORKLOAD." >&2
+        fi
         echo "healthy=false" >> "$GITHUB_OUTPUT"
         exit 1

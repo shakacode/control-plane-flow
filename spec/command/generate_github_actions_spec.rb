@@ -151,11 +151,13 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
     shared_action_path("cpflow-wait-for-health")
   end
 
-  def run_wait_for_health_action( # rubocop:disable Metrics/MethodLength
+  def run_wait_for_health_action( # rubocop:disable Metrics/MethodLength, Metrics/ParameterLists
     workload_json:,
     deployments_json:,
     deployments_error: "",
-    curl_statuses: {}
+    curl_statuses: {},
+    workload_errors: [],
+    max_retries: 1
   )
     action = YAML.load_file(wait_for_health_action_path, aliases: true)
     script = action.fetch("runs").fetch("steps").find { |step| step["id"] == "poll" }.fetch("run")
@@ -167,16 +169,28 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       workload_path = tmp_path.join("workload.json")
       deployments_path = tmp_path.join("deployments.json")
       curl_statuses_path = tmp_path.join("curl-statuses.json")
+      workload_errors_path = tmp_path.join("workload-errors.json")
+      workload_get_count_path = tmp_path.join("workload-get-count")
       output_path = tmp_path.join("github-output")
 
       workload_path.write(JSON.generate(workload_json))
       deployments_path.write(JSON.generate(deployments_json))
       curl_statuses_path.write(JSON.generate(curl_statuses))
+      workload_errors_path.write(JSON.generate(workload_errors))
       bin_path.join("cpln").write(<<~BASH)
         #!/usr/bin/env bash
         set -euo pipefail
         case "$2" in
-          get) cat "${CPFLOW_TEST_WORKLOAD_JSON}" ;;
+          get)
+            count="$(( $(cat "${CPFLOW_TEST_WORKLOAD_GET_COUNT}" 2>/dev/null || echo 0) + 1 ))"
+            printf '%s' "${count}" > "${CPFLOW_TEST_WORKLOAD_GET_COUNT}"
+            error="$(jq -r --argjson i "${count}" '.[$i - 1] // empty' "${CPFLOW_TEST_WORKLOAD_ERRORS_JSON}")"
+            if [[ -n "${error}" ]]; then
+              printf '%s\n' "${error}" >&2
+              exit 1
+            fi
+            cat "${CPFLOW_TEST_WORKLOAD_JSON}"
+            ;;
           get-deployments)
             if [[ -n "${CPFLOW_TEST_DEPLOYMENTS_ERROR:-}" ]]; then
               printf '%s\n' "${CPFLOW_TEST_DEPLOYMENTS_ERROR}" >&2
@@ -212,17 +226,20 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         "CPFLOW_TEST_DEPLOYMENTS_JSON" => deployments_path.to_s,
         "CPFLOW_TEST_DEPLOYMENTS_ERROR" => deployments_error,
         "CPFLOW_TEST_CURL_STATUSES_JSON" => curl_statuses_path.to_s,
+        "CPFLOW_TEST_WORKLOAD_ERRORS_JSON" => workload_errors_path.to_s,
+        "CPFLOW_TEST_WORKLOAD_GET_COUNT" => workload_get_count_path.to_s,
         "CPFLOW_WORKLOAD_NAME" => "rails",
         "CPFLOW_APP_NAME" => "hichee-review-9652",
         "CPFLOW_ORG" => "hichee-staging",
-        "CPFLOW_MAX_RETRIES" => "1",
+        "CPFLOW_MAX_RETRIES" => max_retries.to_s,
         "CPFLOW_INTERVAL_SECONDS" => "0",
         "CPFLOW_ACCEPTED_STATUSES" => "200 301 302",
         "CPFLOW_CURL_MAX_TIME" => "1"
       }
       stdout, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
 
-      [stdout, stderr, status, output_path.exist? ? output_path.read : ""]
+      workload_get_count = workload_get_count_path.exist? ? workload_get_count_path.read.to_i : 0
+      [stdout, stderr, status, output_path.exist? ? output_path.read : "", workload_get_count]
     end
   end
 
@@ -2324,6 +2341,109 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(stdout).to include("authorization failure")
       expect(stdout).not_to include("super-secret-value")
       expect(outputs).to include("healthy=false")
+    end
+
+    # Issue #525: cpln 3.11.0 prints API errors to stderr as a JSON array with a numeric status.
+    def cpln_api_error(status, message, id: "5fa02c6d-eae8-4474-b7a0-f929462f0ffa")
+      JSON.pretty_generate([{ "message" => message, "id" => id, "status" => status }])
+    end
+
+    def ready_workload_json
+      {
+        "status" => {
+          "ready" => true,
+          "readyLatest" => true,
+          "endpoint" => "https://rails-standard.example.test/"
+        }
+      }
+    end
+
+    it "retries transient workload lookup failures instead of reporting the workload missing" do
+      workload_errors = [
+        # The request ID contains "404", which must not read as a missing workload.
+        cpln_api_error(503, "Service Unavailable", id: "a4040000-0000-4000-8000-000000000404"),
+        cpln_api_error(429, "Too Many Requests"),
+        "Error: connect ETIMEDOUT 203.0.113.10:443",
+        # Only cpln's exact error JSON with an integer status is classified; anything else is retried.
+        cpln_api_error("404\n", "SECRET-MARKER\n::error::injected"),
+        cpln_api_error(404.5, "Malformed"),
+        "[{\"message\": \"Malformed\", \"status\": 503.#{'0' * 200}}]",
+        "[WARN] cached response {\"status\": 404}\nError: connect ETIMEDOUT",
+        "[WARN] cached response\n#{cpln_api_error(404, 'Not Found')}"
+      ]
+
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
+        workload_json: ready_workload_json,
+        deployments_json: { "items" => [] },
+        workload_errors: workload_errors,
+        max_retries: 9
+      )
+
+      expect(status).to be_success, "#{stdout}\n#{stderr}"
+      expect(workload_get_count).to eq(9)
+      expect(stdout.scan("Could not read workload 'rails'").size).to eq(8)
+      expect(stdout).to include("(HTTP 503)", "(HTTP 429)")
+      # The long 503.000... literal is still logged as a bounded "HTTP 503".
+      expect(stdout.scan("(HTTP 503)").size).to eq(2)
+      expect(stdout.scan("(HTTP status unavailable)").size).to eq(5)
+      expect(stdout).not_to include("0000000000")
+      expect(stdout + stderr).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
+      expect(stderr).not_to include("PRIMARY_WORKLOAD")
+      expect(outputs).to include("healthy=true")
+    end
+
+    it "fails without the missing-workload diagnosis when lookups keep failing transiently" do
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
+        workload_json: ready_workload_json,
+        deployments_json: { "items" => [] },
+        workload_errors: Array.new(2) { cpln_api_error(500, "Internal Server Error") },
+        max_retries: 2
+      )
+
+      expect(status).not_to be_success
+      expect(workload_get_count).to eq(2)
+      expect(stdout.scan("Could not read workload 'rails'").size).to eq(2)
+      expect(stderr).to include("Could not read workload 'rails' from Control Plane in 2 attempts")
+      expect(stderr).not_to include("not found in GVC")
+      expect(outputs).to include("healthy=false")
+    end
+
+    it "reports a missing workload on the first 404 without retrying or logging the CLI response" do
+      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
+        workload_json: ready_workload_json,
+        deployments_json: { "items" => [] },
+        workload_errors: [
+          cpln_api_error(404, "/org/hichee-staging/gvc/hichee-review-9652/workload/rails SECRET-MARKER")
+        ],
+        max_retries: 3
+      )
+
+      expect(status).not_to be_success
+      expect(workload_get_count).to eq(1)
+      expect(stdout).not_to include("Could not read workload")
+      expect(stderr).to include("Workload 'rails' not found in GVC 'hichee-review-9652'.")
+      expect(stderr).to include("Set PRIMARY_WORKLOAD to the correct workload name.")
+      expect(stdout + stderr).not_to include("SECRET-MARKER")
+      expect(outputs).to include("healthy=false")
+    end
+
+    [401, 403].each do |code|
+      it "fails on the first #{code} without retrying" do
+        stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
+          workload_json: ready_workload_json,
+          deployments_json: { "items" => [] },
+          workload_errors: [cpln_api_error(code, "/org/<system>/user/SECRET-MARKER is not granted [view]")],
+          max_retries: 3
+        )
+
+        expect(status).not_to be_success
+        expect(workload_get_count).to eq(1)
+        expect(stderr).to include("Control Plane denied access to workload 'rails'")
+        expect(stderr).to include("Check that CPLN_TOKEN can view it.")
+        expect(stderr).not_to include("PRIMARY_WORKLOAD")
+        expect(stdout + stderr).not_to include("SECRET-MARKER")
+        expect(outputs).to include("healthy=false")
+      end
     end
 
     it "writes the delete-app script with the not-found guard message" do
