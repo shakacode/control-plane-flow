@@ -795,9 +795,13 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
 
     it "writes no workflow when a workflow filename is not valid UTF-8" do
       # Sorts first, so the old write-then-name loop wrote it before failing on its name.
-      playground.join(".github/workflows/cpflow-a\xFF.yml".b).write(
-        "uses: shakacode/control-plane-flow/.github/workflows/foo.yml@v1\n"
-      )
+      begin
+        playground.join(".github/workflows/cpflow-a\xFF.yml".b).write(
+          "uses: shakacode/control-plane-flow/.github/workflows/foo.yml@v1\n"
+        )
+      rescue Errno::EILSEQ
+        skip "This filesystem rejects filenames that are not valid UTF-8, such as on macOS APFS."
+      end
       snapshot = generated_tree_snapshot
 
       _stdout, stderr, status = Open3.capture3(pin_cpflow_ref_path.to_s, "a" * 40, "--version", "v6.0.0")
