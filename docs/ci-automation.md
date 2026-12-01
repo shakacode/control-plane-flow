@@ -549,7 +549,10 @@ The standard path is:
    workload endpoint. If that endpoint is unavailable, as it can be on BYOK
    locations, the health check waits until every reported deployment location
    is ready and not deploying, then tries their endpoints sequentially. Each
-   additional location can add up to `curl_max_time` to an attempt.
+   additional location can add up to `curl_max_time` to an attempt. A failed
+   workload lookup, such as a rate limit, timeout, or server error, uses an
+   attempt and is retried; only a Control Plane 404 stops the check at once as a
+   missing `PRIMARY_WORKLOAD`.
 
 GitHub only exposes environment secrets to jobs that reference the environment
 after configured protection rules pass. GitHub does not allow a caller job that

@@ -84,14 +84,30 @@ runs:
           return 1
         }
 
+        # cpln prints API errors to stderr as JSON, e.g. [{"message": "...", "status": 404}].
+        # Network failures print plain text, so this prints nothing for them.
+        cpln_error_status() {
+          printf '%s' "$1" |
+            jq -r 'if type == "array" then .[0].status elif type == "object" then .status else empty end // empty' \
+              2>/dev/null || true
+        }
+
         summarize_cpln_error() {
           local error_text="$1"
+          local status
+
+          status="$(cpln_error_status "${error_text}")"
+          case "${status}" in
+            401|403) echo "authorization failure"; return ;;
+            404) echo "resource not found"; return ;;
+            429) echo "rate limited"; return ;;
+            ?*) echo "HTTP ${status}"; return ;;
+          esac
 
           case "${error_text}" in
-            *401*|*403*|*[Uu]nauthorized*|*[Ff]orbidden*) echo "authorization failure" ;;
-            *404*|*"not found"*|*"Not Found"*) echo "resource not found" ;;
-            *429*|*"rate limit"*|*"Rate Limit"*) echo "rate limited" ;;
-            *"timed out"*|*[Tt]imeout*) echo "request timeout" ;;
+            *[Uu]nauthorized*|*[Ff]orbidden*) echo "authorization failure" ;;
+            *"rate limit"*|*"Rate Limit"*) echo "rate limited" ;;
+            *"timed out"*|*[Tt]imeout*|*ETIMEDOUT*) echo "request timeout" ;;
             *) echo "CLI error (details suppressed; ${#error_text} stderr bytes captured)" ;;
           esac
         }
@@ -99,12 +115,26 @@ runs:
         for attempt in $(seq 1 "${CPFLOW_MAX_RETRIES}"); do
           echo "Health check attempt ${attempt}/${CPFLOW_MAX_RETRIES}"
 
-          if ! workload_json="$(cpln workload get "${CPFLOW_WORKLOAD_NAME}" --gvc "${CPFLOW_APP_NAME}" --org "${CPFLOW_ORG}" -o json 2>&1)"; then
-            echo "::error::Workload '${CPFLOW_WORKLOAD_NAME}' not found in GVC '${CPFLOW_APP_NAME}'. Set PRIMARY_WORKLOAD to the correct workload name." >&2
-            printf '%s\n' "${workload_json}" >&2
-            echo "healthy=false" >> "$GITHUB_OUTPUT"
-            exit 1
+          workload_stderr="$(mktemp)"
+          if ! workload_json="$(cpln workload get "${CPFLOW_WORKLOAD_NAME}" --gvc "${CPFLOW_APP_NAME}" --org "${CPFLOW_ORG}" -o json 2>"${workload_stderr}")"; then
+            workload_error="$(<"${workload_stderr}")"
+            rm -f "${workload_stderr}"
+
+            if [[ "$(cpln_error_status "${workload_error}")" == "404" ]]; then
+              echo "::error::Workload '${CPFLOW_WORKLOAD_NAME}' not found in GVC '${CPFLOW_APP_NAME}'. Set PRIMARY_WORKLOAD to the correct workload name." >&2
+              printf '%s\n' "${workload_error}" >&2
+              echo "healthy=false" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+
+            # Rate limits, timeouts, and server errors are often transient; retry them.
+            echo "::warning::Could not read workload '${CPFLOW_WORKLOAD_NAME}' ($(summarize_cpln_error "${workload_error}")); retrying."
+            if [[ "${attempt}" -lt "${CPFLOW_MAX_RETRIES}" ]]; then
+              sleep "${CPFLOW_INTERVAL_SECONDS}"
+            fi
+            continue
           fi
+          rm -f "${workload_stderr}"
 
           workload_ready="$(echo "${workload_json}" | jq -r '.status.ready // false')"
           latest_ready="$(echo "${workload_json}" | jq -r '.status.readyLatest // false')"
