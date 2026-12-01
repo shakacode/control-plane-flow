@@ -85,14 +85,13 @@ runs:
         }
 
         # cpln prints API errors to stderr as JSON, e.g. [{"message": "...", "status": 404}],
-        # possibly after warning lines. Prints the three-digit status, or nothing for
+        # possibly after warning lines. Prints the numeric status, or nothing for
         # plain-text failures such as network errors.
         cpln_error_status() {
           printf '%s\n' "$1" |
-            sed -n '/^[[{]/,$p' |
-            jq -r 'if type == "array" then .[0].status elif type == "object" then .status else empty end
-                   | tostring | select(test("^[0-9]{3}$"))' 2>/dev/null |
-            head -n 1 || true
+            grep -oE '"status"[[:space:]]*:[[:space:]]*[0-9]{3}([^0-9]|$)' |
+            head -n 1 |
+            grep -oE '[0-9]{3}' || true
         }
 
         summarize_cpln_error() {
@@ -116,6 +115,7 @@ runs:
           esac
         }
 
+        workload_read=false
         for attempt in $(seq 1 "${CPFLOW_MAX_RETRIES}"); do
           echo "Health check attempt ${attempt}/${CPFLOW_MAX_RETRIES}"
 
@@ -145,6 +145,7 @@ runs:
             continue
           fi
           rm -f "${workload_stderr}"
+          workload_read=true
 
           workload_ready="$(echo "${workload_json}" | jq -r '.status.ready // false')"
           latest_ready="$(echo "${workload_json}" | jq -r '.status.readyLatest // false')"
@@ -207,5 +208,8 @@ runs:
           fi
         done
 
+        if [[ "${workload_read}" != "true" ]]; then
+          echo "::error::Could not read workload '${CPFLOW_WORKLOAD_NAME}' from Control Plane in ${CPFLOW_MAX_RETRIES} attempts; see the warnings above." >&2
+        fi
         echo "healthy=false" >> "$GITHUB_OUTPUT"
         exit 1

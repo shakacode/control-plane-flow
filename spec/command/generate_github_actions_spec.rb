@@ -2365,22 +2365,24 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         cpln_api_error(429, "Too Many Requests"),
         "Error: connect ETIMEDOUT 203.0.113.10:443",
         # Only a three-digit status is echoed; anything else falls back to a bounded summary.
-        cpln_api_error("SECRET-MARKER\n::error::injected", "Bad Gateway")
+        cpln_api_error("SECRET-MARKER\n::error::injected", "Bad Gateway"),
+        # A string status is not an API status, even when it reads 404.
+        cpln_api_error("404\n", "Malformed")
       ]
 
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
         workload_errors: workload_errors,
-        max_retries: 5
+        max_retries: 6
       )
 
       expect(status).to be_success, "#{stdout}\n#{stderr}"
-      expect(workload_get_count).to eq(5)
-      expect(stdout.scan("Could not read workload 'rails'").size).to eq(4)
+      expect(workload_get_count).to eq(6)
+      expect(stdout.scan("Could not read workload 'rails'").size).to eq(5)
       expect(stdout).to include("HTTP 503", "rate limited", "request timeout", "CLI error (details suppressed")
       expect(stdout).not_to include("resource not found")
-      expect(stdout).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
+      expect(stdout + stderr).not_to include("203.0.113.10", "SECRET-MARKER", "injected")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=true")
     end
@@ -2396,6 +2398,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(status).not_to be_success
       expect(workload_get_count).to eq(2)
       expect(stdout.scan("Could not read workload 'rails'").size).to eq(2)
+      expect(stderr).to include("Could not read workload 'rails' from Control Plane in 2 attempts")
       expect(stderr).not_to include("PRIMARY_WORKLOAD")
       expect(outputs).to include("healthy=false")
     end
@@ -2406,8 +2409,8 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
         workload_json: ready_workload_json,
         deployments_json: { "items" => [] },
-        # Node can print warnings to stderr ahead of the JSON error.
-        workload_errors: ["(node:4242) [DEP0040] DeprecationWarning: punycode is deprecated.\n#{not_found}"],
+        # Warnings can precede the JSON error on stderr, including bracketed ones.
+        workload_errors: ["[WARN] (node:4242) DeprecationWarning: punycode is deprecated.\n#{not_found}"],
         max_retries: 3
       )
 
@@ -2420,20 +2423,24 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(outputs).to include("healthy=false")
     end
 
-    it "fails on the first authorization error without retrying" do
-      stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
-        workload_json: ready_workload_json,
-        deployments_json: { "items" => [] },
-        workload_errors: [cpln_api_error(403, "/org/<system>/user/SECRET-MARKER is not granted [view]")],
-        max_retries: 3
-      )
+    [401, 403].each do |code|
+      it "fails on the first #{code} without retrying" do
+        stdout, stderr, status, outputs, workload_get_count = run_wait_for_health_action(
+          workload_json: ready_workload_json,
+          deployments_json: { "items" => [] },
+          # An object-shaped error carries the status the same way.
+          workload_errors: [JSON.generate("message" => "user SECRET-MARKER is not granted [view]", "status" => code)],
+          max_retries: 3
+        )
 
-      expect(status).not_to be_success
-      expect(workload_get_count).to eq(1)
-      expect(stderr).to include("Control Plane denied access to workload 'rails'", "Check that CPLN_TOKEN can view it.")
-      expect(stderr).not_to include("PRIMARY_WORKLOAD")
-      expect(stdout + stderr).not_to include("SECRET-MARKER")
-      expect(outputs).to include("healthy=false")
+        expect(status).not_to be_success
+        expect(workload_get_count).to eq(1)
+        expect(stderr).to include("Control Plane denied access to workload 'rails'")
+        expect(stderr).to include("Check that CPLN_TOKEN can view it.")
+        expect(stderr).not_to include("PRIMARY_WORKLOAD")
+        expect(stdout + stderr).not_to include("SECRET-MARKER")
+        expect(outputs).to include("healthy=false")
+      end
     end
 
     it "writes the delete-app script with the not-found guard message" do
