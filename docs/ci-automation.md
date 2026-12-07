@@ -438,6 +438,88 @@ apps:
 Then reference `cpln://secret/{{SHARED_SECRET_DATABASE}}.DATABASE_URL` from the
 workload template.
 
+### Promotion hooks
+
+Add optional composite actions to the app repository to run app-specific checks
+and notifications. Put one `action.yml` or `action.yaml` in each hook directory you
+use. The workflow skips a hook when its manifest is absent.
+
+| Directory | When it runs | If the hook fails |
+| --- | --- | --- |
+| `.github/cpflow-hooks/promote-pre-deploy/` | After verifying the approved snapshot and before setting up Buildx or copying the image | Promotion stops before cpflow changes production. |
+| `.github/cpflow-hooks/promote-post-deploy/` | After the deployment health check succeeds | Promotion reports failure, skips release creation, and attempts rollback if deployment started and rollback state was captured. |
+
+Each hook step has a 10-minute timeout. A timeout fails the hook unless the
+timed-out internal step uses `continue-on-error: true`. Reserve that setting for
+best-effort work such as notifications. The 45-minute job limit still applies,
+so keep hooks short enough to leave time for rollback.
+Run any check that should block promotion or trigger rollback within the hook
+step. GitHub Actions runs deferred cleanup from nested actions after the
+promotion steps, so a failure in that cleanup comes too late for rollback.
+
+Both hooks receive these environment variables.
+
+| Variable | Value |
+| --- | --- |
+| `CPLN_TOKEN_STAGING` | Staging Control Plane token |
+| `CPLN_ORG_STAGING`, `CPLN_ORG_PRODUCTION` | Normalized Control Plane organization names |
+| `STAGING_APP_NAME`, `PRODUCTION_APP_NAME` | Staging and production app names |
+| `WORKLOAD_NAMES`, `PRIMARY_WORKLOAD` | Comma-separated workload names and the primary workload name |
+| `STAGING_IMAGE` | Staging image in `name:tag[@digest]` form |
+| `CURRENT_PRODUCTION_IMAGE` | Raw production workload image reference captured before deployment |
+
+The post-deploy hook also receives `PRODUCTION_IMAGE` (the new production image
+tag in `app:N_sha` form), `STAGING_COMMIT` (the full promoted commit SHA), and
+`PRODUCTION_ENDPOINT` (the URL reported by the health check). These names form
+the hook contract. Future versions may add variables.
+
+With a pre-deploy hook, promotion resolves a tag-only staging image to its
+digest before running the hook. The hooks and the image copy use that same
+pinned digest. If Control Plane cannot resolve a tag-only image to a digest,
+promotion stops before the hook runs. Buildx checks availability at copy time
+and copies by digest even if the original tag is removed. After a successful
+pre-deploy hook, promotion checks the
+production container image references again. A change since the rollback state
+was captured, including a change in container order, stops promotion before the
+image copy. Promotion also stops before image copy if the pre-deploy hook
+changes the dispatched app checkout, including a script called by the
+post-deploy hook, or if the hook changes or removes the `.cpflow` support
+checkout. Keep both checkouts clean, write temporary files under
+`RUNNER_TEMP`, and leave `CONFIG_FILE_PATH` unset.
+Promotion also stops before copying if the hook changes which `cpln` or
+`cpflow` executable the workflow resolves.
+
+When a post-deploy hook is configured, promotion fails before health checks if
+cpflow found no workload image to update. After health checks pass, promotion
+rechecks readiness and the copied image in the same primary workload response
+before running the hook.
+Coordinate direct production image updates with promotions. Rollback restores
+the captured images and can overwrite an update made while a hook was running.
+
+`cpln` and `cpflow` are on `PATH`. Each hook receives the production token as
+`CPLN_TOKEN`, which is available to actions it calls. The deployment and
+rollback steps explicitly use the production token. For staging calls, run
+`CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln …`. The checkout disables credential
+persistence, and the promotion job has `contents: read` permissions.
+When hooks are installed, rollback and its readiness check use the Control
+Plane CLI path resolved before either hook ran.
+
+Hooks run as production deploy code after the Environment approval and come
+from the dispatched app ref. Restrict the production Environment to protected
+deployment refs and consider CODEOWNERS for `.github/cpflow-hooks/`. SHA-pin
+actions used by hooks and apply your workflow allowlist. Keep tokens and
+values derived from them out of hook output.
+
+To upgrade an existing workflow, prepare any older validator for replacement
+as described in [Preserving downstream validation](#preserving-downstream-validation).
+Run `cpflow update-github-actions --workflows cpflow-promote-staging-to-production.yml`
+and review the generated workflow diff. Generation and updates leave hook files
+in place. The generated `bin/test-cpflow-github-flow` allows only the two
+named hook directories under `.github/cpflow-hooks/`. It also parses their
+manifests and checks that each defines a composite action with steps.
+GitHub Actions validates the individual steps when it loads the hook.
+GitHub validates the full action schema when it loads the manifest.
+
 ### Production Promotion Safety
 
 `CPLN_TOKEN_PRODUCTION` can change live production workloads, images, releases,
@@ -852,16 +934,19 @@ same source in its own `.cpflow` checkout.
 
 ### Where the actions run from
 
-The actions that receive `CPLN_TOKEN_STAGING` come from
-`shakacode/control-plane-flow` at the commit the calling wrapper pins. For a
-reusable workflow that is `job.workflow_sha`; for production promotion it is the
-`ref:` of the `Checkout control-plane-flow actions` step.
+The shared cpflow actions that receive `CPLN_TOKEN_STAGING` come from
+`shakacode/control-plane-flow` at the commit the calling wrapper pins. A reusable
+workflow uses `job.workflow_sha`. Production promotion uses the ref of the
+`Checkout control-plane-flow actions` step. Promotion hooks receive the staging
+token and use the production token as `CPLN_TOKEN`. They run from the approved
+app ref, so review the app's hook code and the actions it calls as part of a
+promotion change.
 
 A same-repository pull request can change the wrapper, including its pinned
 ref, and the application code and `.controlplane/` configuration that the
-deployment builds. It cannot change the action code without changing that pin,
-so reviewing the pin reviews the actions. The review-app jobs check out caller
-files only under `app/`, and never at the workspace root.
+deployment builds. Review the pin to see which shared cpflow actions will run.
+The review-app jobs check out caller files only under `app/`, outside the
+workspace root.
 
 cpflow 6.0.0 instead ran copies of the actions from the caller repository at
 the triggering revision. See
