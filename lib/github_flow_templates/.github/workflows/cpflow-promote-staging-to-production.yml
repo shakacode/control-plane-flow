@@ -311,7 +311,7 @@ jobs:
 
       - name: Verify production environment variables
         env:
-          ENV_PARITY_CHECK: ${{ vars.ENV_PARITY_CHECK || 'false' }}
+          ENV_PARITY_CHECK: ${{ vars.ENV_PARITY_CHECK || 'true' }}
           CPLN_TOKEN_STAGING: ${{ secrets.CPLN_TOKEN_STAGING }}
           CPLN_TOKEN_PRODUCTION: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           STAGING_APP_NAME: ${{ vars.STAGING_APP_NAME }}
@@ -323,10 +323,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          case "${ENV_PARITY_CHECK:-false}" in
+          case "${ENV_PARITY_CHECK:-true}" in
             true) ;;
             false)
-              echo "::notice::Staging/production env var parity check is off. Set ENV_PARITY_CHECK=true to enable it."
+              echo "::notice::Staging/production env var parity check is off because ENV_PARITY_CHECK=false."
               exit 0
               ;;
             *)

@@ -222,9 +222,10 @@ For production promotion, also configure:
 - Optional `ENV_PARITY_CHECK` as a variable in the repository running the
   workflow or on the production job's GitHub Environment. Set it in one scope
   to avoid conflicting values under [GitHub's variable precedence rules](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence).
-  It defaults to `false`. Set it to `true` to compare staging and production
-  GVC and app workload container environment variable names. Use lowercase
-  `true` or `false`. The check compares names only. Validate values and
+  It defaults to `true`, which compares staging and production GVC and app
+  workload container environment variable names. Set it to `false` when
+  production intentionally uses different names, such as another provider.
+  Use lowercase `true` or `false`. The check compares names only. Validate values and
   app-specific requirements separately.
 
 Enter GitHub variables such as `CPLN_ORG_STAGING`,
@@ -304,7 +305,7 @@ produce a fresh preview. If the live image has no commit suffix, establish its
 provenance and use a traceable image before recording a baseline; guessing a
 branch head would make the comparison misleading.
 
-With `ENV_PARITY_CHECK=true`, production promotion compares the environment
+Unless `ENV_PARITY_CHECK=false`, production promotion compares the environment
 variable names exposed by staging and production before copying the image, at
 both the GVC level and each configured app workload's container level. Variables
 present in staging are treated as required for production, while production-only
@@ -548,9 +549,9 @@ The standard path is:
    deployment, copy, health-check, or rollback steps run.
 9. Bootstrap or re-apply the persistent production app templates before first
    promotion so app workload container env references and Control Plane secret
-   dictionaries exist in production. If you rely on the parity check, set
-   `ENV_PARITY_CHECK=true` before replacing the promotion workflow with a version
-   that defaults to `false`.
+   dictionaries exist in production. If production intentionally uses different
+   environment variable names, set `ENV_PARITY_CHECK=false` to skip the parity
+   check.
 10. Expect promotion to preserve the selected staging image reference. Digest
    references are copied by digest, commit-suffixed tags keep the commit suffix,
    and plain numeric tags remain valid.
@@ -853,7 +854,7 @@ forged, missing, or permission-revoked newest intents fail closed and never fall
 
 - Manually promotes the staging artifact to production with a confirmation input.
 - Runs the production job in the `production` GitHub Environment, so configured reviewers approve the job before production environment secrets are available.
-- With `ENV_PARITY_CHECK=true`, fails if production lacks a GVC or app workload
+- Unless `ENV_PARITY_CHECK=false`, fails if production lacks a GVC or app workload
   container env var name found in staging. Warns about production-only names in
   scopes where staging has env vars.
 - Runs a health check against `PRIMARY_WORKLOAD` only after Control Plane reports the latest workload version ready.

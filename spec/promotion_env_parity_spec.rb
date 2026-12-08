@@ -49,22 +49,22 @@ RSpec.describe "Production promotion environment parity", :aggregate_failures do
         steps.find { |step| step["name"] == "Verify production environment variables" }.fetch("run")
       end
 
-      [nil, "false"].each do |mode|
-        it "skips Control Plane lookups and emits a notice with ENV_PARITY_CHECK=#{mode.inspect}" do
-          stdout, stderr, status = run_parity_step(mode)
+      it "skips Control Plane lookups and emits a notice with ENV_PARITY_CHECK=false" do
+        stdout, stderr, status = run_parity_step("false")
 
-          expect(status).to be_success
-          expect(stdout).to include("::notice::", "Set ENV_PARITY_CHECK=true to enable it")
-          expect(stderr).to be_empty
-        end
+        expect(status).to be_success
+        expect(stdout).to include("::notice::", "ENV_PARITY_CHECK=false")
+        expect(stderr).to be_empty
       end
 
-      it "fails for staging-only names and warns about production-only names when enabled" do
-        stdout, _, status = run_parity_step("true")
+      [nil, "", "true"].each do |mode|
+        it "fails for staging-only names and warns about production-only names with ENV_PARITY_CHECK=#{mode.inspect}" do
+          stdout, _, status = run_parity_step(mode)
 
-        expect(status).not_to be_success
-        expect(stdout).to include("::error::Production GVC", "::error::Production workload", "STAGE_ONLY")
-        expect(stdout).to include("::warning::Production GVC", "::warning::Production workload", "PROD_ONLY")
+          expect(status).not_to be_success
+          expect(stdout).to include("::error::Production GVC", "::error::Production workload", "STAGE_ONLY")
+          expect(stdout).to include("::warning::Production GVC", "::warning::Production workload", "PROD_ONLY")
+        end
       end
 
       it "allows production-only names when enabled" do
