@@ -304,12 +304,13 @@ produce a fresh preview. If the live image has no commit suffix, establish its
 provenance and use a traceable image before recording a baseline; guessing a
 branch head would make the comparison misleading.
 
-Before copying the image, production promotion compares the environment variable
-names exposed by staging and production at both the GVC level and each configured
-app workload's container level. Variables present in staging are treated as
-required for production, while production-only variables emit warnings. A missing
-production workload variable such as a renderer password or runtime secret fails
-the promotion before the image copy starts.
+With `ENV_PARITY_CHECK=true`, production promotion compares the environment
+variable names exposed by staging and production before copying the image, at
+both the GVC level and each configured app workload's container level. Variables
+present in staging are treated as required for production, while production-only
+variables emit warnings. A missing production workload variable such as a
+renderer password or runtime secret fails the promotion before the image copy
+starts.
 
 Do not put `CPLN_TOKEN_PRODUCTION` in repository or organization secrets for
 sensitive production systems. Production promotion intentionally runs as a
