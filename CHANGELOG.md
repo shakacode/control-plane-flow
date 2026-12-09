@@ -12,6 +12,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+### Added
+
+- **Production promotion can skip the staging and production environment variable name check.** Set `ENV_PARITY_CHECK=false` when production intentionally uses different names, such as another provider. The check still runs by default. [PR 549](https://github.com/shakacode/control-plane-flow/pull/549) by [Justin Gordon](https://github.com/justin808).
+
 ## [6.2.0] - 2026-12-07
 
 ### Added
