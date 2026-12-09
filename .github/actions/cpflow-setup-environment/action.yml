@@ -84,7 +84,7 @@ runs:
         echo "ruby_version=${ruby_version}" >> "$GITHUB_OUTPUT"
 
     - name: Set up Ruby
-      uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0 # v1.342.0
+      uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
       with:
         ruby-version: ${{ steps.ruby-version.outputs.ruby_version }}
         working-directory: ${{ inputs.working_directory }}
