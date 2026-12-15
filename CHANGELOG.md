@@ -19,6 +19,7 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 ### Fixed
 
 - **cpflow works without a UTF-8 locale.** Minimal containers, cron jobs, and sandboxed shells no longer crash with `invalid byte sequence in US-ASCII` when `cpflow generate`, `cpflow github-flow-readiness`, or `bin/pin-cpflow-github-ref` reads a file with non-ASCII characters. The pin helper now updates every workflow in memory before writing any, so a read or encoding failure cannot leave workflows on different refs. [PR 555](https://github.com/shakacode/control-plane-flow/pull/555) by [Seif Eldin Mohamed Hussein](https://github.com/Seifeldin7).
+- **Deploy health checks retry transient Control Plane API failures.** A rate limit, timeout, or server error while reading the primary workload no longer ends the check with a misleading `PRIMARY_WORKLOAD` error; a 404 that `cpln` reports directly still fails at once as a missing workload, and a 401 or 403 as an authorization error. [PR 556](https://github.com/shakacode/control-plane-flow/pull/556) by [Seif Eldin Mohamed Hussein](https://github.com/Seifeldin7).
 
 ## [6.2.0] - 2026-12-07
 
