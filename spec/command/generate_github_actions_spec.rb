@@ -766,6 +766,51 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       end
     end
 
+    # Issue #515: minimal containers and cron jobs run without a UTF-8 locale.
+    it "pins workflows containing non-ASCII characters without a UTF-8 locale" do
+      review_app_workflow_path.write("#{review_app_workflow_path.read}# Café ✅\n", encoding: "UTF-8")
+      sha = "a" * 40
+
+      stdout, stderr, status = Open3.capture3({ "LC_ALL" => "C", "LANG" => "C" }, pin_cpflow_ref_path.to_s, sha,
+                                              "--version", "v6.0.0")
+
+      expect(status).to be_success, "#{stdout}\n#{stderr}"
+      workflows = Dir[playground.join(".github/workflows/cpflow-*.yml")]
+      expect(workflows).not_to be_empty
+      workflows.each { |path| expect(File.read(path, encoding: "UTF-8")).to include("@#{sha}") }
+    end
+
+    it "writes no workflow when one of them cannot be updated" do
+      playground.join(".github/workflows/cpflow-zz-invalid.yml").binwrite(
+        "uses: shakacode/control-plane-flow/.github/workflows/foo.yml@v1\n# \xFF\n".b
+      )
+      snapshot = generated_tree_snapshot
+
+      _stdout, stderr, status = Open3.capture3(pin_cpflow_ref_path.to_s, "a" * 40, "--version", "v6.0.0")
+
+      expect(status).not_to be_success
+      expect(stderr).to include("invalid byte sequence")
+      expect(generated_tree_snapshot).to eq(snapshot)
+    end
+
+    it "writes no workflow when a workflow filename is not valid UTF-8" do
+      # Sorts first, so the old write-then-name loop wrote it before failing on its name.
+      begin
+        playground.join(".github/workflows/cpflow-a\xFF.yml".b).write(
+          "uses: shakacode/control-plane-flow/.github/workflows/foo.yml@v1\n"
+        )
+      rescue Errno::EILSEQ
+        skip "This filesystem rejects filenames that are not valid UTF-8, such as on macOS APFS."
+      end
+      snapshot = generated_tree_snapshot
+
+      _stdout, stderr, status = Open3.capture3(pin_cpflow_ref_path.to_s, "a" * 40, "--version", "v6.0.0")
+
+      expect(status).not_to be_success
+      expect(stderr).to include("invalid byte sequence")
+      expect(generated_tree_snapshot).to eq(snapshot)
+    end
+
     it "keeps tag and explicit moving-ref compatibility" do
       expect(Open3.capture3(pin_cpflow_ref_path.to_s, "v6.0.0.rc.0").last).to be_success
       expect(Open3.capture3(pin_cpflow_ref_path.to_s, "--allow-moving-ref", "feature/test").last).to be_success

@@ -23,7 +23,7 @@ class TemplateParser
     @deprecated_variables = {}
 
     filenames.each_with_object([]) do |filename, templates|
-      yaml_file = File.read(filename)
+      yaml_file = File.read(filename, encoding: "UTF-8")
       yaml_file = replace_variables(yaml_file)
 
       template_yamls = yaml_file.split(/^---\s*$/)

@@ -86,9 +86,10 @@ if workflow_paths.empty?
   exit 1
 end
 
-changed = []
-workflow_paths.each do |path|
-  text = File.read(path)
+# Compute every update before writing any file, so a read or encoding failure
+# cannot leave some workflows on the new ref and others on the old one.
+updates = workflow_paths.filter_map do |path|
+  text = File.read(path, encoding: "UTF-8")
   production_setup_ref_pattern =
     /(control_plane_flow_ref:\s+#{Regexp.escape(PRODUCTION_WORKFLOW_REF)}@)[^\s#]+[\t ]*(?:#[^\n]*)?/
   workflow_ref_pattern =
@@ -98,10 +99,12 @@ workflow_paths.each do |path|
             .gsub(production_setup_ref_pattern) { "#{Regexp.last_match(1)}#{annotated_ref}" }
             .gsub(CPFLOW_CHECKOUT_REF_PATTERN) { "#{Regexp.last_match(1)}#{annotated_ref}" }
 
-  next if updated == text
+  [path, updated, Pathname.new(path).relative_path_from(root).to_s] unless updated == text
+end
 
+changed = updates.map do |path, updated, relative_path|
   File.write(path, updated)
-  changed << Pathname.new(path).relative_path_from(root).to_s
+  relative_path
 end
 
 puts "Pinned cpflow GitHub ref to #{ref}"

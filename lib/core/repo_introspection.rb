@@ -29,14 +29,15 @@ module RepoIntrospection # rubocop:disable Metrics/ModuleLength
     path = File.join(root, ".ruby-version")
     return unless File.file?(path)
 
-    parse_ruby_version_string(File.read(path))
+    parse_ruby_version_string(File.read(path, encoding: "UTF-8"))
   end
 
   def self.ruby_version_from_tool_versions(root)
     path = File.join(root, ".tool-versions")
     return unless File.file?(path)
 
-    ruby_line = File.readlines(path, chomp: true).find { |line| line.match?(RUBY_VERSION_DIRECTIVE_PREFIX) }
+    ruby_line = File.readlines(path, chomp: true, encoding: "UTF-8")
+                    .find { |line| line.match?(RUBY_VERSION_DIRECTIVE_PREFIX) }
     return unless ruby_line
 
     parse_ruby_version_string(ruby_line.sub(RUBY_VERSION_DIRECTIVE_PREFIX, ""))
@@ -46,7 +47,7 @@ module RepoIntrospection # rubocop:disable Metrics/ModuleLength
     path = File.join(root, "Gemfile")
     return unless File.file?(path)
 
-    ruby_lines = File.readlines(path, chomp: true).grep(RUBY_VERSION_DIRECTIVE_PREFIX)
+    ruby_lines = File.readlines(path, chomp: true, encoding: "UTF-8").grep(RUBY_VERSION_DIRECTIVE_PREFIX)
     ruby_line = ruby_lines.find { |line| line.match?(RUBY_VERSION_DIRECTIVE_PATTERN) }
     warn_dynamic_ruby_directive if ruby_lines.any? && ruby_line.nil?
     return unless ruby_line
@@ -79,7 +80,7 @@ module RepoIntrospection # rubocop:disable Metrics/ModuleLength
     path = File.join(root, "config/database.yml")
     return false unless File.file?(path)
 
-    parsed = safe_load_database_yml(File.read(path))
+    parsed = safe_load_database_yml(File.read(path, encoding: "UTF-8"))
     return false unless parsed.is_a?(Hash)
 
     production = parsed["production"]
@@ -95,7 +96,7 @@ module RepoIntrospection # rubocop:disable Metrics/ModuleLength
     path = File.join(root, "config/database.yml")
     return [] unless File.file?(path)
 
-    parsed = safe_load_database_yml(File.read(path))
+    parsed = safe_load_database_yml(File.read(path, encoding: "UTF-8"))
     production = parsed.is_a?(Hash) ? parsed["production"] : nil
     return [] unless production.is_a?(Hash) && sqlite_database_config?(production)
 
@@ -108,7 +109,7 @@ module RepoIntrospection # rubocop:disable Metrics/ModuleLength
     path = File.join(root, "config/database.yml")
     return false unless File.file?(path)
 
-    parsed = safe_load_database_yml(File.read(path))
+    parsed = safe_load_database_yml(File.read(path, encoding: "UTF-8"))
     production = parsed.is_a?(Hash) ? parsed["production"] : nil
     return false unless production.is_a?(Hash) && sqlite_database_config?(production)
 
@@ -121,7 +122,7 @@ module RepoIntrospection # rubocop:disable Metrics/ModuleLength
     path = File.join(root, "config/database.yml")
     return false unless File.file?(path)
 
-    parsed = safe_load_database_yml(File.read(path))
+    parsed = safe_load_database_yml(File.read(path, encoding: "UTF-8"))
     production = parsed.is_a?(Hash) ? parsed["production"] : nil
     return false unless production.is_a?(Hash)
 

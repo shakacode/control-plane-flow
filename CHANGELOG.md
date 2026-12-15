@@ -16,6 +16,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 - **Production promotion can skip the staging and production environment variable name check.** Set `ENV_PARITY_CHECK=false` when production intentionally uses different names, such as another provider. The check still runs by default. [PR 549](https://github.com/shakacode/control-plane-flow/pull/549) by [Justin Gordon](https://github.com/justin808).
 
+### Fixed
+
+- **cpflow works without a UTF-8 locale.** Minimal containers, cron jobs, and sandboxed shells no longer crash with `invalid byte sequence in US-ASCII` when `cpflow generate`, `cpflow github-flow-readiness`, or `bin/pin-cpflow-github-ref` reads a file with non-ASCII characters. The pin helper now updates every workflow in memory before writing any, so a read or encoding failure cannot leave workflows on different refs. [PR 555](https://github.com/shakacode/control-plane-flow/pull/555) by [Seif Eldin Mohamed Hussein](https://github.com/Seifeldin7).
+
 ## [6.2.0] - 2026-12-07
 
 ### Added
