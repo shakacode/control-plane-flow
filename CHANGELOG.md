@@ -14,12 +14,21 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ### Added
 
-- **Production promotion supports optional pre-deploy and post-deploy hooks.** App teams can keep checks and smoke tests under `.github/cpflow-hooks/` across workflow updates. A failed post-deploy hook fails promotion and triggers the existing rollback path.
+- **Production promotion can skip the staging and production environment variable name check.** Set `ENV_PARITY_CHECK=false` when production intentionally uses different names, such as another provider. The check still runs by default. [PR 549](https://github.com/shakacode/control-plane-flow/pull/549) by [Justin Gordon](https://github.com/justin808).
 
 ### Fixed
 
-- **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release.
 - **cpflow works without a UTF-8 locale.** Minimal containers, cron jobs, and sandboxed shells no longer crash with `invalid byte sequence in US-ASCII` when `cpflow generate`, `cpflow github-flow-readiness`, or `bin/pin-cpflow-github-ref` reads a file with non-ASCII characters. The pin helper now updates every workflow in memory before writing any, so a read or encoding failure cannot leave workflows on different refs. [PR 555](https://github.com/shakacode/control-plane-flow/pull/555) by [Seif Eldin Mohamed Hussein](https://github.com/Seifeldin7).
+
+## [6.2.0] - 2026-12-07
+
+### Added
+
+- **Production promotion supports optional pre-deploy and post-deploy hooks.** App teams can keep checks and smoke tests under `.github/cpflow-hooks/` across workflow updates. A failed post-deploy hook fails promotion and triggers the existing rollback path. [PR 553](https://github.com/shakacode/control-plane-flow/pull/553) by [Justin Gordon](https://github.com/justin808).
+
+### Fixed
+
+- **Deployment workflows can install Ruby 3.4.13.** The shared setup action now uses a Ruby installer version that recognizes this patch release. [PR 552](https://github.com/shakacode/control-plane-flow/pull/552) by [Justin Gordon](https://github.com/justin808).
 
 ## [6.1.0] - 2026-11-15
 
@@ -543,7 +552,8 @@ Deprecated `cpl` gem. New gem is `cpflow`.
 
 First release.
 
-[Unreleased]: https://github.com/shakacode/control-plane-flow/compare/v6.1.0...HEAD
+[Unreleased]: https://github.com/shakacode/control-plane-flow/compare/v6.2.0...HEAD
+[6.2.0]: https://github.com/shakacode/control-plane-flow/compare/v6.1.0...v6.2.0
 [6.1.0]: https://github.com/shakacode/control-plane-flow/compare/v6.0.1...v6.1.0
 [6.0.1]: https://github.com/shakacode/control-plane-flow/compare/v6.0.0...v6.0.1
 [6.0.0]: https://github.com/shakacode/control-plane-flow/compare/v5.3.0...v6.0.0
