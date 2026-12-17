@@ -12,7 +12,7 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
-## [6.3.0] - 2026-12-15
+## [6.3.0] - 2026-12-17
 
 ### Added
 
