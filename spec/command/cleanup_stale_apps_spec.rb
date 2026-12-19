@@ -77,6 +77,44 @@ describe Command::CleanupStaleApps do
     end
   end
 
+  describe "recorded stops" do
+    let(:config) { instance_double(Config, app: "preview", options: { mode: "stop", record_stops: true }) }
+    let(:command) { described_class.new(config) }
+    let(:client) { instance_double(Controlplane) }
+    let(:cleanup) { instance_double(ReviewCleanup) }
+
+    before do
+      allow(command).to receive(:cp).and_return(client)
+      allow(config).to receive(:[]).with(:stale_app_image_deployed_days).and_return(5)
+      allow(config).to receive(:find_app_config).with("preview-42").and_return(
+        app_workloads: ["web"], additional_workloads: ["cache"]
+      )
+      allow(ReviewCleanup).to receive(:new).with(client, "preview-42").and_return(cleanup)
+      allow(cleanup).to receive(:with_lock).and_yield(cleanup)
+      allow(cleanup).to receive(:stop)
+      allow(client).to receive(:fetch_gvc).with("preview-42").and_return("created" => "2020-01-01")
+      allow(client).to receive(:query_images).with("preview-42", partial_gvc_match: false).and_return("items" => [])
+      allow(client).to receive(:latest_image_from).and_return(nil)
+    end
+
+    it "only stops numbered apps with a matching prefix" do
+      %w[other-preview-42 preview-production preview-42].each { |app| command.send(:process_app, app) }
+      expect(cleanup).to have_received(:stop).with(%w[web cache]).once
+    end
+
+    it "rechecks image age under the lock" do
+      allow(client).to receive(:latest_image_from).and_return("created" => DateTime.now.to_s)
+      command.send(:process_app, "preview-42")
+      expect(cleanup).to have_received(:with_lock)
+      expect(cleanup).not_to have_received(:stop)
+    end
+
+    it "refuses the default delete mode before discovering targets" do
+      allow(config).to receive(:options).and_return(record_stops: true)
+      expect { command.call }.to raise_error(/requires --mode=stop/)
+    end
+  end
+
   describe "#process_app" do
     let(:config) do
       instance_double(

@@ -1,0 +1,75 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "yaml"
+
+RSpec.describe ReviewCleanup do
+  let(:app) { "preview-42" }
+  let(:controlplane) { instance_double(Controlplane, org: "example") }
+  let(:cleanup) { described_class.new(controlplane, app) }
+
+  it "uses the same owner and receipt from acquisition through release" do
+    calls = []
+    allow(cleanup).to receive(:system) { |*args| calls << args }
+    cleanup.with_lock { |locked| locked.stop(%w[web cache]) }
+
+    expect(calls.map { |args| args[3] }).to eq(%w[acquire stop release])
+    expect(calls.map { |args| args[4, 8] }.uniq.length).to eq(1)
+    expect(JSON.parse(calls[1].last).fetch("images")).to eq("web" => "web", "cache" => "cache")
+  end
+
+  it "does not release on an interrupted stop" do
+    allow(cleanup).to receive(:system).and_return(true, false)
+    expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/Inspect the deployment lock/)
+    expect(cleanup).to have_received(:system).twice
+  end
+
+  it "rejects a collision before inspecting the app" do
+    allow(cleanup).to receive(:system).and_return(false)
+    expect { cleanup.with_lock { raise "unexpected inspection" } }.to raise_error(/Inspect the deployment lock/)
+    expect(cleanup).to have_received(:system).once
+  end
+
+  it "runs the offline workload state transitions and rollout checks" do
+    output, status = Open3.capture2e("python3", "-B", File.expand_path("review_workloads_test.py", __dir__))
+    expect(status.success?).to be(true), output
+  end
+
+  it "keeps deletion and recorded stops mutually exclusive" do
+    path = File.expand_path("../.github/workflows/cpflow-cleanup-stale-review-apps.yml", __dir__)
+    workflow = YAML.safe_load_file(path)
+    inputs = workflow.fetch("on", workflow[true]).dig("workflow_call", "inputs")
+    expect(inputs.fetch("record_stops")).to include("default" => false, "type" => "boolean")
+    stop, delete = workflow.dig("jobs", "cleanup", "steps").last(2)
+    expect(stop.fetch("if")).to eq("inputs.record_stops")
+    expect(stop.fetch("run")).to include("--mode=stop --record-stops")
+    expect(delete.fetch("if")).to include("!inputs.record_stops")
+  end
+
+  it "invalidates the age marker on a manual stop even if already suspended" do
+    client = Controlplane.new(instance_double(Config, app: app, org: nil))
+    row = { "spec" => { "defaultOptions" => { "suspend" => true } }, "tags" => { "cpflow/age-stop" => "id:2" } }
+    allow(client).to receive(:fetch_workload!).and_return(row)
+    allow(client.api).to receive(:update_workload)
+    client.set_workload_suspend("web", true)
+    expect(client.api).to have_received(:update_workload).with(
+      org: nil, gvc: app, workload: "web", data: include("tags" => { "cpflow/age-stop" => "manual" })
+    )
+  end
+
+  it "gates recovery, refresh and success under the same optional lock" do
+    path = File.expand_path("../.github/workflows/cpflow-deploy-review-app.yml", __dir__)
+    steps = YAML.safe_load_file(path).dig("jobs", "deploy", "steps")
+    operations = steps.select { |step| step["uses"].to_s.end_with?("/cpflow-review-workloads") }
+    expect(operations.map { |step| step.dig("with", "operation") }).to eq(%w[resume check check verify])
+    expect(operations).to all(include("if" => include("inputs.review_app_rollout != ''")))
+    lock = steps.find { |step| step["id"] == "deploy-lock" }
+    expect(lock["if"]).to include("inputs.deployment_lock || inputs.review_app_rollout")
+    names = steps.map { |step| step["name"] }
+    order = [lock["name"], operations.first["name"], "Build Docker image", operations[1]["name"],
+             "Refresh existing review app templates", operations[2]["name"], "Deploy to Control Plane",
+             "Wait for deployment health", operations.last["name"], "Finalize deployment status",
+             "Release shared deployment lock"].map { |item| names.index(item) }
+    expect(order).to eq(order.sort)
+  end
+end

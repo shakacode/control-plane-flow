@@ -12,6 +12,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+### Added
+
+- Review apps can opt into locked age cleanup, automatic recovery of recorded stops and regional workload checks before deployment success. See [review workload checks](docs/ci-automation.md#recorded-review-app-stops).
+
 ## [6.3.0] - 2026-12-17
 
 ### Added
