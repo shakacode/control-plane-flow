@@ -18,7 +18,8 @@ module Command
     OPTIONS = [
       app_option(required: true),
       skip_confirm_option,
-      CLEANUP_MODE_OPTION
+      CLEANUP_MODE_OPTION,
+      { name: :record_stops, params: { type: :boolean, desc: "Record resumable age stops for numbered review apps" } }
     ].freeze
     DESCRIPTION = "Deletes or stops stale apps based on the latest image's creation date"
     LONG_DESCRIPTION = <<~DESC
@@ -27,6 +28,7 @@ module Command
       - With `--mode=stop`: suspends configured workloads that exist in the live GVC through Control Plane — no GVC, volumeset, or image is removed; resume with `cpflow ps:start`
       - `--mode=stop` only suspends workloads listed in `app_workloads` + `additional_workloads`; workloads present in the live GVC but missing from the config are skipped silently
       - `--mode=stop` returns once each workload is marked suspended; it does not wait for the workload to reach a not-ready state
+      - Opt in with `--mode=stop --record-stops` for locked cleanup of numbered review apps. Requires Python 3 and `CPLN_TOKEN`.
       - Specify the amount of days after an app should be considered stale through `stale_app_image_deployed_days` in the `.controlplane/controlplane.yml` file
       - If `match_if_app_name_starts_with` is `true` in the `.controlplane/controlplane.yml` file, it will act on all stale apps that start with the name
       - Will ask for explicit user confirmation
@@ -41,7 +43,8 @@ module Command
       ```
     EX
 
-    def call # rubocop:disable Metrics/MethodLength
+    def call
+      validate_recorded_stops! if config.options[:record_stops]
       return progress.puts("No stale apps found.") if stale_apps.empty?
 
       progress.puts("Stale apps:")
@@ -52,13 +55,22 @@ module Command
       return unless confirm_action
 
       progress.puts
-      stale_apps.each do |app|
-        process_app(app[:name])
-        progress.puts
-      end
+      process_stale_apps
     end
 
     private
+
+    def process_stale_apps
+      failures = []
+      stale_apps.each do |app|
+        process_app(app[:name])
+        progress.puts
+      rescue ReviewCleanup::Failure => e
+        failures << app[:name]
+        progress.puts(e.message)
+      end
+      raise "Review cleanup failed for #{failures.join(', ')}" unless failures.empty?
+    end
 
     def stale_apps # rubocop:disable Metrics/MethodLength
       @stale_apps ||=
@@ -99,7 +111,9 @@ module Command
     end
 
     def process_app(app)
-      if mode == "stop"
+      if config.options[:record_stops]
+        record_stops(app)
+      elsif mode == "stop"
         progress.puts("Stopping app '#{app}'")
         stop_configured_live_workloads(app)
       else
@@ -107,12 +121,55 @@ module Command
       end
     end
 
-    def stop_configured_live_workloads(app)
+    def validate_recorded_stops!
+      raise "--record-stops requires the default Control Plane API" if ENV.key?("CPLN_ENDPOINT")
+
+      return if mode == "stop" && config.should_app_start_with?(config.app) && !ENV["CPLN_TOKEN"].to_s.empty?
+
+      raise "--record-stops requires --mode=stop, a review prefix and CPLN_TOKEN"
+    end
+
+    def record_stops(app)
+      return unless app.match?(/\A#{Regexp.escape(config.app)}-[1-9]\d*\z/)
+
+      workloads = recorded_workloads(app)
+
+      ReviewCleanup.new(cp, app).with_lock do |cleanup|
+        cleanup.stop(workloads) if still_stale?(app)
+      end
+    rescue ReviewCleanup::Failure
+      raise
+    rescue StandardError => e
+      raise ReviewCleanup::Failure, "Review cleanup failed for #{app} (#{e.class}). Check configuration and app state."
+    end
+
+    def recorded_workloads(app)
+      names = configured_workloads(app)
+      return names if names.any? && names.all?(::Config::CONTROL_PLANE_RESOURCE_NAME_REGEX)
+
+      raise ReviewCleanup::Failure, "Missing or invalid workload names for #{app}"
+    end
+
+    def still_stale?(app)
+      gvc = cp.fetch_gvc(app)
+      return false unless gvc
+
+      images = cp.query_images(app, partial_gvc_match: false).fetch("items")
+      latest = cp.latest_image_from(images, app_name: app, name_only: false)
+      age = DateTime.now - DateTime.parse((latest || gvc).fetch("created"))
+      age.to_i >= config[:stale_app_image_deployed_days]
+    end
+
+    def configured_workloads(app)
       app_config = config.find_app_config(app)
       raise "Can't find config for stale app '#{app}'." unless app_config
 
-      configured_workloads = required_app_option(app_config, app, :app_workloads) +
-                             required_app_option(app_config, app, :additional_workloads)
+      required_app_option(app_config, app, :app_workloads) |
+        required_app_option(app_config, app, :additional_workloads)
+    end
+
+    def stop_configured_live_workloads(app)
+      configured_workloads = configured_workloads(app)
       live_workloads = (cp.fetch_workloads(app)&.fetch("items", []) || []).map { |workload| workload.fetch("name") }
 
       (configured_workloads & live_workloads).each do |workload|

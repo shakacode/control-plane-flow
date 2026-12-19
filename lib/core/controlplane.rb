@@ -287,6 +287,7 @@ class Controlplane # rubocop:disable Metrics/ClassLength
     data = missing_ok ? fetch_workload(workload, a_gvc) : fetch_workload!(workload, a_gvc)
     return true if missing_ok && data.nil?
 
+    data["tags"]["cpflow/age-stop"] = "manual" if data.dig("tags", "cpflow/age-stop")
     data["spec"]["defaultOptions"]["suspend"] = value
 
     result = api.update_workload(org: org, gvc: a_gvc, workload: workload, data: data)

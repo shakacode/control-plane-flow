@@ -2,6 +2,12 @@ name: Cleanup Stale Review Apps
 
 on:
   workflow_call:
+    inputs:
+      record_stops:
+        description: Stop numbered stale apps under the deploy lock and record recoverable suspensions instead of deleting.
+        required: false
+        type: boolean
+        default: false
     secrets:
       CPLN_TOKEN_STAGING:
         description: Control Plane token for the staging org that owns review apps.
@@ -63,7 +69,20 @@ jobs:
           cpflow_version: ${{ vars.CPFLOW_VERSION }}
           control_plane_flow_ref: ${{ job.workflow_ref }}
 
+      - name: Record stale review app stops
+        if: inputs.record_stops
+        working-directory: app
+        env:
+          REVIEW_APP_PREFIX: ${{ steps.review-config.outputs.review_app_prefix }}
+          CPLN_ORG: ${{ steps.review-config.outputs.cpln_org }}
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_STAGING }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpflow cleanup-stale-apps -a "$REVIEW_APP_PREFIX" --org "$CPLN_ORG" --mode=stop --record-stops --yes
+
       - name: Remove stale review apps
+        if: ${{ !inputs.record_stops }}
         working-directory: app
         env:
           REVIEW_APP_PREFIX: ${{ steps.review-config.outputs.review_app_prefix }}

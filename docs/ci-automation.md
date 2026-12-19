@@ -933,6 +933,73 @@ cleanup need their own coordination when they can overlap an external deploy.
 Validate token permissions and contention in an approved disposable environment
 before enabling this option in a consumer.
 
+### Recorded review app stops
+
+Use this option only for numbered review apps such as `preview-42`. Pin the same
+revision in every runner. First coordinate **all** workload writers, including
+manual changes and deletion, with the shared lock above. The API does not
+document a conditional workload PATCH. A writer outside the lock can race the
+last read. Leave recovery disabled if you cannot serialize these operations or
+if untrusted writers can set workload tags.
+
+For the reusable cleanup workflow, pass `record_stops: true` under `with`. This
+changes the sweep from deletion to suspension. For a CLI sweep, set `CPLN_TOKEN`
+and use Python 3 and the default Control Plane API.
+
+```sh
+cpflow cleanup-stale-apps -a preview --mode=stop --record-stops --yes
+```
+
+The prefix needs `match_if_app_name_starts_with: true`. Cleanup rechecks age
+under each app's lock and inspects the configured app and additional workloads.
+A running workload receives the reserved `cpflow/age-stop` tag in the same patch
+as its suspension. The tag records the workload ID and next version. Cleanup
+verifies the response and leaves pre-existing stops alone. A missing configured
+workload blocks the entire app, including writes to the remaining roles.
+Cleanup checks configuration before locking. If the age lookup fails, it
+releases the verified lock. If the stop helper fails, it retains the lock
+because writes may still be in flight. The sweep continues with the next app
+and reports failures at the end. Match the owner printed in the cleanup log
+against the retained lock before following the recovery procedure above.
+A deployment that refuses to resume also retains its lock. Keep the tag out of
+templates. Use `cpflow ps:stop` under the lock to mark a stop intentional, even
+when the workload is already suspended. Repeating an unchanged flag in the
+console might leave the recorded version intact.
+
+For the reusable deploy workflow, supply a JSON string as the
+`review_app_rollout` input. It enables the shared lock. Map each workload that
+runs the built image to its container name, including the primary workload.
+List all other required workloads as dependencies. For example, use this policy
+with `PRIMARY_WORKLOAD=web`.
+
+```yaml
+with:
+  review_app_rollout: >-
+    {"location":"aws-us-east-2","images":{"web":"web","worker":"worker"},"dependencies":["cache"]}
+```
+
+On an existing app the job checks every listed workload before it resumes any.
+Only an exact ID and version match permits a resume. A missing workload, unknown
+state, manual stop or changed version blocks deployment. Both cleanup and
+deployment reject regional suspension overrides in `spec.localOptions`.
+Before template refresh and deployment, including after a fresh setup, the
+job rejects any suspension. After the existing endpoint check, the job uses
+the Control Plane CLI to verify a single current regional rollout,
+fully ready replicas, drained older versions and configured and running images.
+The check tries up to twelve times with a five-minute outer timeout.
+On failure inspect the named workload and follow the retained-lock procedure.
+A partial update requires inspection before retrying.
+
+Other providers can use `.github/scripts/review_workloads.py` alongside
+`deployment_lock.py` from the same revision. Pass the same `--org`, `--app`,
+`--owner` and `--receipt` as acquisition, plus `--policy` with the JSON above
+and `--primary web`. Run `resume` only on an existing app before building,
+`check` before template and deployment writes, then `verify --image "$image"`
+with the exact pushed name, such as `preview-42:12_abc1234`. Bound each invocation
+with a job timeout. Keep the lock through your own endpoint check and release
+only after success. Verify contention, stop attribution and the regional
+response in a disposable environment before enabling automatic recovery.
+
 ## Upstream Workflows And Actions
 
 Most generated workflows are intentionally small wrappers. The deployment
