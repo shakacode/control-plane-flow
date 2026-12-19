@@ -113,6 +113,34 @@ describe Command::CleanupStaleApps do
       expect(command).to have_received(:record_stops).with("preview-42")
     end
 
+    it "continues to the next app when the age lookup fails" do
+      allow(command).to receive(:validate_recorded_stops!)
+      apps = [{ name: "preview-41" }, { name: "preview-42" }]
+      allow(command).to receive_messages(stale_apps: apps, confirm_action: true)
+      allow(config).to receive(:find_app_config).with("preview-41").and_return(
+        app_workloads: ["web"], additional_workloads: []
+      )
+      allow(ReviewCleanup).to receive(:new).with(client, "preview-41").and_return(cleanup)
+      allow(client).to receive(:fetch_gvc).with("preview-41").and_raise("lookup failed")
+
+      expect { command.call }.to raise_error(/Review cleanup failed for preview-41/)
+      expect(cleanup).to have_received(:stop).with(%w[web cache]).once
+    end
+
+    it "rejects bad configuration before locking" do
+      allow(config).to receive(:find_app_config).with("preview-42").and_return(nil)
+      expect { command.send(:process_app, "preview-42") }.to raise_error(ReviewCleanup::Failure)
+      expect(cleanup).not_to have_received(:with_lock)
+    end
+
+    it "rejects malformed workload names before locking" do
+      allow(config).to receive(:find_app_config).with("preview-42").and_return(
+        app_workloads: ["web"], additional_workloads: ["bad name"]
+      )
+      expect { command.send(:process_app, "preview-42") }.to raise_error(/invalid workload names/)
+      expect(cleanup).not_to have_received(:with_lock)
+    end
+
     it "rechecks image age under the lock" do
       allow(client).to receive(:latest_image_from).and_return("created" => DateTime.now.to_s)
       command.send(:process_app, "preview-42")

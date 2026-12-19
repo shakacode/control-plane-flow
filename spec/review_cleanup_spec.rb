@@ -18,6 +18,13 @@ RSpec.describe ReviewCleanup do
     expect(JSON.parse(calls[1].last).fetch("images")).to eq("web" => "web", "cache" => "cache")
   end
 
+  it "releases a verified lock after a failed age lookup" do
+    calls = []
+    allow(cleanup).to receive(:system) { |*args| calls << args[3] }
+    expect { cleanup.with_lock { raise "lookup failed" } }.to raise_error(/lookup failed/)
+    expect(calls).to eq(%w[acquire release])
+  end
+
   it "does not release on an interrupted stop" do
     allow(cleanup).to receive(:system).and_return(true, false)
     expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/Inspect the deployment lock/)

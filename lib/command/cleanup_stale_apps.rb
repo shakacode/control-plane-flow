@@ -132,11 +132,22 @@ module Command
     def record_stops(app)
       return unless app.match?(/\A#{Regexp.escape(config.app)}-[1-9]\d*\z/)
 
-      ReviewCleanup.new(cp, app).with_lock do |cleanup|
-        next unless still_stale?(app)
+      workloads = recorded_workloads(app)
 
-        cleanup.stop(configured_workloads(app))
+      ReviewCleanup.new(cp, app).with_lock do |cleanup|
+        cleanup.stop(workloads) if still_stale?(app)
       end
+    rescue ReviewCleanup::Failure
+      raise
+    rescue StandardError => e
+      raise ReviewCleanup::Failure, "Review cleanup failed for #{app} (#{e.class}). Check configuration and app state."
+    end
+
+    def recorded_workloads(app)
+      names = configured_workloads(app)
+      return names if names.any? && names.all?(::Config::CONTROL_PLANE_RESOURCE_NAME_REGEX)
+
+      raise ReviewCleanup::Failure, "Missing or invalid workload names for #{app}"
     end
 
     def still_stale?(app)

@@ -956,10 +956,12 @@ A running workload receives the reserved `cpflow/age-stop` tag in the same patch
 as its suspension. The tag records the workload ID and next version. Cleanup
 verifies the response and leaves pre-existing stops alone. A missing configured
 workload blocks the entire app, including writes to the remaining roles.
-If acquisition fails or the stop helper fails, the sweep tries the next app and
-reports failure at the end. Match the owner printed in the cleanup log against
-the retained lock before following the recovery procedure above. Even a
-read-only refusal after acquisition retains the lock. Keep the tag out of
+Cleanup checks configuration before locking. If the age lookup fails, it
+releases the verified lock. If the stop helper fails, it retains the lock
+because writes may still be in flight. The sweep continues with the next app
+and reports failures at the end. Match the owner printed in the cleanup log
+against the retained lock before following the recovery procedure above.
+A deployment that refuses to resume also retains its lock. Keep the tag out of
 templates. Use `cpflow ps:stop` under the lock to mark a stop intentional, even
 when the workload is already suspended. Repeating an unchanged flag in the
 console might leave the recorded version intact.
