@@ -3,7 +3,9 @@
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 import time
 
@@ -31,7 +33,12 @@ def stamp(row, offset=0):
 
 
 def suspended(row):
-    value = row["spec"]["defaultOptions"].get("suspend")
+    spec = row["spec"]
+    overrides = spec.get("localOptions", [])
+    if not isinstance(overrides, list) or any(
+            not isinstance(item, dict) or "suspend" in item for item in overrides):
+        raise LockError("Unknown or overridden regional suspension. Inspect the workload before retrying.")
+    value = spec["defaultOptions"].get("suspend")
     if type(value) is not bool:
         raise LockError("Unknown suspension state. Inspect the workload before retrying.")
     return value
@@ -114,15 +121,30 @@ class ReviewWorkloads:
             self.transition(role, row, operation == "stop")
             print(f"{role}: {operation} verified", flush=True)
 
+    def cli(self, operation, role):
+        # Only the CLI computes status.readyLatest. Do not log its output.
+        command = ["cpln", "workload", operation, role, "--gvc", self.lock.app,
+                   "--org", self.lock.org, "-o", "json"]
+        try:
+            result = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
+            if result.returncode == 0:
+                return json.loads(result.stdout)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+        raise Pending(f"{role}: CLI workload status unavailable")
+
     def verify(self, location, images, roles, image):
         self.lock.verify()
         for role in roles:
-            row = self.read(role)
+            row = self.cli("get", role)
+            if row.get("name") != role:
+                raise LockError(f"{role}: unexpected workload identity.")
+            stamp(row)
             if suspended(row):
                 raise LockError(f"{role}: suspended during deployment.")
             if row["status"].get("ready") is not True or row["status"].get("readyLatest") is not True:
                 raise Pending(f"{role}: workload not ready")
-            items = self.lock.request("GET", f"{self.path}/{role}/deployment")["items"]
+            items = self.cli("get-deployments", role)["items"]
             matches = [item for item in items if item["name"] == location]
             version = ready_version(matches[0]["status"], row["version"]) if len(matches) == 1 else None
             if not version:
@@ -163,6 +185,8 @@ def main():
     parser.add_argument("--primary")
     parser.add_argument("--image")
     options = parser.parse_args()
+    if "CPLN_ENDPOINT" in os.environ:
+        raise LockError("Review workload checks require the default Control Plane API.")
     if not re.fullmatch(r".+-[1-9][0-9]*", options.app):
         raise LockError("Expected a numbered review app.")
     lock = DeploymentLock(options.org, options.app, options.owner, options.receipt)

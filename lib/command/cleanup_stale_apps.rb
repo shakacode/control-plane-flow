@@ -43,7 +43,7 @@ module Command
       ```
     EX
 
-    def call # rubocop:disable Metrics/MethodLength
+    def call
       validate_recorded_stops! if config.options[:record_stops]
       return progress.puts("No stale apps found.") if stale_apps.empty?
 
@@ -55,13 +55,22 @@ module Command
       return unless confirm_action
 
       progress.puts
-      stale_apps.each do |app|
-        process_app(app[:name])
-        progress.puts
-      end
+      process_stale_apps
     end
 
     private
+
+    def process_stale_apps
+      failures = []
+      stale_apps.each do |app|
+        process_app(app[:name])
+        progress.puts
+      rescue ReviewCleanup::Failure => e
+        failures << app[:name]
+        progress.puts(e.message)
+      end
+      raise "Review cleanup failed for #{failures.join(', ')}" unless failures.empty?
+    end
 
     def stale_apps # rubocop:disable Metrics/MethodLength
       @stale_apps ||=

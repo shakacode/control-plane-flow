@@ -102,6 +102,17 @@ describe Command::CleanupStaleApps do
       expect(cleanup).to have_received(:stop).with(%w[web cache]).once
     end
 
+    it "reports a held lock after processing the remaining apps" do
+      allow(command).to receive(:validate_recorded_stops!)
+      apps = [{ name: "preview-41" }, { name: "preview-42" }]
+      allow(command).to receive_messages(stale_apps: apps, confirm_action: true)
+      allow(command).to receive(:record_stops).with("preview-41").and_raise(ReviewCleanup::Failure)
+      allow(command).to receive(:record_stops).with("preview-42")
+
+      expect { command.call }.to raise_error(/preview-41/)
+      expect(command).to have_received(:record_stops).with("preview-42")
+    end
+
     it "rechecks image age under the lock" do
       allow(client).to receive(:latest_image_from).and_return("created" => DateTime.now.to_s)
       command.send(:process_app, "preview-42")

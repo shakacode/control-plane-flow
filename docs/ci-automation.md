@@ -954,7 +954,12 @@ The prefix needs `match_if_app_name_starts_with: true`. Cleanup rechecks age
 under each app's lock and inspects the configured app and additional workloads.
 A running workload receives the reserved `cpflow/age-stop` tag in the same patch
 as its suspension. The tag records the workload ID and next version. Cleanup
-verifies the response and leaves pre-existing stops alone. Keep the tag out of
+verifies the response and leaves pre-existing stops alone. A missing configured
+workload blocks the entire app, including writes to the remaining roles.
+If acquisition fails or the stop helper fails, the sweep tries the next app and
+reports failure at the end. Match the owner printed in the cleanup log against
+the retained lock before following the recovery procedure above. Even a
+read-only refusal after acquisition retains the lock. Keep the tag out of
 templates. Use `cpflow ps:stop` under the lock to mark a stop intentional, even
 when the workload is already suspended. Repeating an unchanged flag in the
 console might leave the recorded version intact.
@@ -973,9 +978,11 @@ with:
 
 On an existing app the job checks every listed workload before it resumes any.
 Only an exact ID and version match permits a resume. A missing workload, unknown
-state, manual stop or changed version blocks deployment. After a fresh setup or
-before template refresh and deployment, checks reject any suspension. After
-the existing endpoint check, the job verifies a single current regional rollout,
+state, manual stop or changed version blocks deployment. Both cleanup and
+deployment reject regional suspension overrides in `spec.localOptions`.
+Before template refresh and deployment, including after a fresh setup, the
+job rejects any suspension. After the existing endpoint check, the job uses
+the Control Plane CLI to verify a single current regional rollout,
 fully ready replicas, drained older versions and configured and running images.
 The check tries up to twelve times with a five-minute outer timeout.
 On failure inspect the named workload and follow the retained-lock procedure.

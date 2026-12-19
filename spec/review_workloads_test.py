@@ -1,6 +1,7 @@
 """Exercise the locked cleanup and deploy protocol without a live organization."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -32,11 +33,22 @@ class ReviewTests(unittest.TestCase):
     def setUp(self):
         self.lock = Mock(org="example", app="preview-42")
         self.lock.request.side_effect = self.request
+        cli = patch("review_workloads.subprocess.run", side_effect=self.cli)
+        self.addCleanup(cli.stop)
+        self.run_cli = cli.start()
         self.app = ReviewWorkloads(self.lock)
         self.roles = ["web", "cache"]
         self.rows = {role: workload(role) for role in self.roles}
         self.locations = {"web": [location(IMAGE)], "cache": [location("cache:stable")]}
         self.writes = []
+
+    def cli(self, args, **kwargs):
+        _, _, operation, role, *flags = args
+        self.assertEqual(flags, ["--gvc", "preview-42", "--org", "example", "-o", "json"])
+        self.assertEqual(kwargs["timeout"], 20)
+        self.assertIn(operation, ["get", "get-deployments"])
+        row = self.rows[role] if operation == "get" else {"items": self.locations[role]}
+        return Mock(stdout=json.dumps(row), returncode=0)
 
     def request(self, method, path, body=None):
         role, *tail = path.removeprefix(self.app.path + "/").split("/")
@@ -49,10 +61,25 @@ class ReviewTests(unittest.TestCase):
             row["version"] += 1
             row["tags"].update(body["tags"])
             row["spec"]["defaultOptions"].update(body["spec"]["defaultOptions"])
-        return deepcopy(row)
+        raw = deepcopy(row)
+        del raw["status"]["readyLatest"]  # Computed by the CLI only.
+        return raw
 
     def verify(self):
         self.app.verify("west", {"web": "web"}, self.roles, IMAGE)
+
+    def test_regional_overrides_block_before_any_mutation(self):
+        for override in ([{"location": "west", "suspend": True}],
+                         [{"location": "west", "suspend": False}], None, [None]):
+            with self.subTest(override=override), patch.dict(self.rows["cache"]["spec"], localOptions=override):
+                with self.assertRaisesRegex(LockError, "regional"):
+                    self.app.preflight(self.roles, "stop")
+                self.assertFalse(self.writes)
+        self.app.preflight(self.roles, "stop")
+        self.rows["cache"]["spec"]["localOptions"] = [{"location": "west", "suspend": True}]
+        with self.assertRaisesRegex(LockError, "regional"):
+            self.app.preflight(self.roles, "resume")
+        self.assertEqual(self.writes, self.roles)
 
     def test_cleanup_to_resume(self):
         self.app.preflight(self.roles, "stop")
@@ -102,6 +129,15 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(LockError):
             self.app.preflight(self.roles, "check")
         self.assertEqual(self.writes, self.roles)
+
+    def test_cli_must_confirm_latest_for_every_role(self):
+        self.rows["cache"]["status"]["readyLatest"] = False
+        with self.assertRaisesRegex(Pending, "cache"):
+            self.verify()
+        self.run_cli.side_effect = None
+        self.run_cli.return_value = Mock(returncode=1, stderr="private")
+        with self.assertRaisesRegex(Pending, "web: CLI"):
+            self.verify()
 
     def test_ready_dependencies_can_run_their_own_image(self):
         self.verify()
