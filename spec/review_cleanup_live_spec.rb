@@ -14,7 +14,6 @@ RSpec.describe ReviewCleanup, :slow do
   def org = ENV.fetch("CPLN_ORG")
   def owner = "rehearsal:#{app}"
   def root = File.expand_path("..", __dir__)
-
   def gvc = "/org/#{org}/gvc/#{app}"
   def mutex = "/org/#{org}/secret/cpflow-deploy-lock-#{Digest::SHA256.hexdigest(app)[0, 32]}"
   def location = "aws-us-east-2"
@@ -23,15 +22,15 @@ RSpec.describe ReviewCleanup, :slow do
   def policy = JSON.generate(location: location, images: { web: "web" })
 
   def request(method, path, body = nil)
-    api.call(path, method: method, body: body,
-                   request_policy: ControlplaneApiDirect::SENSITIVE_MUTATION_REQUEST_POLICY)
+    policy = ControlplaneApiDirect::SENSITIVE_MUTATION_REQUEST_POLICY
+    policy = ControlplaneApiDirect::REQUIRED_SENSITIVE_READ_REQUEST_POLICY if method == :get
+    api.call(path, method: method, body: body, request_policy: policy)
   end
 
   def wait_for
-    60.times do
-      return if yield
-
-      sleep 2
+    60.times do |attempt|
+      sleep 2 unless attempt.zero?
+      return true if yield
     end
     raise "Timed out waiting for #{app}"
   end
@@ -82,18 +81,40 @@ RSpec.describe ReviewCleanup, :slow do
     helper(dir, "deployment_lock", "release")
   end
 
-  def remove_fixture
-    raise "Inspect the retained deployment lock for #{app}" if request(:get, mutex)
+  # The synchronous helpers have exited. Only this dispatch can own the random fixture.
+  def fixture_lock
+    lock = request(:get, mutex)
+    return unless lock
 
+    run = %w[GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_ATTEMPT].map { |key| ENV.fetch(key) }.join(":")
+    actor = lock.dig("tags", "cpflow/deploy-owner")
+    known = actor == owner || actor.to_s.match?(/\Acleanup:#{Regexp.escape(run)}:[\da-f-]{36}\z/)
+    raise "Inspect foreign lock for #{app}" unless known && lock.dig("tags", "cpflow/app") == app
+    raise "Missing lock identity" if lock["id"].to_s.empty?
+
+    [lock.fetch("id"), actor]
+  end
+
+  def remove_app
     row = request(:get, gvc)
-    if row
-      raise "Unexpected rehearsal owner" unless row.dig("tags", "rehearsal") == app
+    return unless row
+    raise "Unexpected rehearsal owner" unless row.dig("tags", "rehearsal") == app
 
-      request(:delete, gvc)
-      wait_for { request(:get, gvc).nil? }
-    end
+    request(:delete, gvc)
+    wait_for { request(:get, gvc).nil? }
+  end
+
+  def remove_fixture
+    held = fixture_lock
+    remove_app
     request(:delete, image_path) if request(:get, image_path)
     wait_for { request(:get, image_path).nil? }
+    return unless held
+
+    raise "Changed lock for #{app}" unless fixture_lock == held
+
+    request(:delete, mutex)
+    wait_for { request(:get, mutex).nil? }
   end
 
   it "recovers an age stop and verifies the pushed revision with the real runners" do
@@ -105,18 +126,14 @@ RSpec.describe ReviewCleanup, :slow do
     raise "Unexpected revision" unless ENV.fetch("GITHUB_SHA") == `git rev-parse HEAD`.strip
     raise "Expected an isolated destination" if [gvc, image_path, mutex].any? { |path| request(:get, path) }
 
-    begin
-      Dir.mktmpdir do |dir|
-        verify_app(dir, "check") do
-          build_image
-          create_app
-        end
-        cleanup_stale_apps(dir)
-        row = request(:get, "#{gvc}/workload/web")
-        expect(row.dig("spec", "defaultOptions", "suspend")).to be(true)
-        expect(row.dig("tags", "cpflow/age-stop")).to eq("#{row.fetch('id')}:#{row.fetch('version')}")
-        verify_app(dir, "resume")
-      end
+    Dir.mktmpdir do |dir|
+      build_image
+      verify_app(dir, "check") { create_app }
+      cleanup_stale_apps(dir)
+      row = request(:get, "#{gvc}/workload/web")
+      expect(row.dig("spec", "defaultOptions", "suspend")).to be(true)
+      expect(row.dig("tags", "cpflow/age-stop")).to eq("#{row.fetch('id')}:#{row.fetch('version')}")
+      verify_app(dir, "resume")
     ensure
       remove_fixture
     end
