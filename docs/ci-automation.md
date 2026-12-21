@@ -969,8 +969,11 @@ console might leave the recorded version intact.
 For the reusable deploy workflow, supply a JSON string as the
 `review_app_rollout` input. It enables the shared lock. Map each workload that
 runs the built image to its container name, including the primary workload.
-List all other required workloads as dependencies. For example, use this policy
-with `PRIMARY_WORKLOAD=web`.
+List all other required workloads as dependencies. Rollout verification
+currently supports only always-on workloads with a positive desired replica
+count; exclude scale-to-zero and cron workloads, and leave this option disabled
+if any required workload cannot maintain a positive desired replica count. For
+example, use this policy with `PRIMARY_WORKLOAD=web`.
 
 ```yaml
 with:
