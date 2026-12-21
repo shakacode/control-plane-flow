@@ -45,13 +45,9 @@ module Command
 
     def call
       validate_recorded_stops! if config.options[:record_stops]
-      return progress.puts("No stale apps found.") if stale_apps.empty?
+      return handle_no_stale_apps if stale_apps.empty?
 
-      progress.puts("Stale apps:")
-      stale_apps.each do |app|
-        progress.puts("  - #{app[:name]} (#{Shell.color(app[:date].to_s, :red)})")
-      end
-
+      print_stale_apps
       return unless confirm_action
 
       progress.puts
@@ -60,8 +56,26 @@ module Command
 
     private
 
+    def handle_no_stale_apps
+      progress.puts("No stale apps found.")
+      raise_recorded_failures!
+    end
+
+    def print_stale_apps
+      progress.puts("Stale apps:")
+      stale_apps.each { |app| progress.puts("  - #{app[:name]} (#{Shell.color(app[:date].to_s, :red)})") }
+    end
+
+    def discovery_failures
+      @discovery_failures ||= []
+    end
+
+    def raise_recorded_failures!(failures = discovery_failures)
+      raise "Review cleanup failed for #{failures.join(', ')}" unless failures.empty?
+    end
+
     def process_stale_apps
-      failures = []
+      failures = discovery_failures.dup
       stale_apps.each do |app|
         process_app(app[:name])
         progress.puts
@@ -69,39 +83,42 @@ module Command
         failures << app[:name]
         progress.puts(e.message)
       end
-      raise "Review cleanup failed for #{failures.join(', ')}" unless failures.empty?
+      raise_recorded_failures!(failures)
     end
 
-    def stale_apps # rubocop:disable Metrics/MethodLength
-      @stale_apps ||=
-        begin
-          apps = []
+    def stale_apps
+      @stale_apps ||= discover_stale_apps
+    end
 
-          now = DateTime.now
-          stale_app_image_deployed_days = config[:stale_app_image_deployed_days]
+    def discover_stale_apps
+      now = DateTime.now
+      stale_days = config[:stale_app_image_deployed_days]
+      cp.gvc_query(config.app)["items"].filter_map do |gvc|
+        stale_app_entry(gvc, now, stale_days)
+      rescue StandardError => e
+        record_discovery_failure!(gvc["name"], e)
+      end
+    end
 
-          gvcs = cp.gvc_query(config.app)["items"]
-          gvcs.each do |gvc|
-            app_name = gvc["name"]
+    def record_discovery_failure!(app_name, error)
+      raise error unless config.options[:record_stops]
 
-            images = cp.query_images(app_name)["items"].select { |item| item["name"].start_with?("#{app_name}:") }
-            image = cp.latest_image_from(images, app_name: app_name, name_only: false)
+      discovery_failures << app_name
+      progress.puts("Review cleanup failed for #{app_name} (#{error.class}). Check configuration and app state.")
+      nil
+    end
 
-            created_at = image ? image["created"] : gvc["created"]
-            next unless created_at
+    def stale_app_entry(gvc, now, stale_days)
+      app_name = gvc["name"]
+      images = cp.query_images(app_name)["items"].select { |item| item["name"].start_with?("#{app_name}:") }
+      image = cp.latest_image_from(images, app_name: app_name, name_only: false)
+      created_at = image ? image["created"] : gvc["created"]
+      return unless created_at
 
-            created_date = DateTime.parse(created_at)
-            diff_in_days = (now - created_date).to_i
-            next unless diff_in_days >= stale_app_image_deployed_days
+      created_date = DateTime.parse(created_at)
+      return unless (now - created_date).to_i >= stale_days
 
-            apps.push({
-                        name: app_name,
-                        date: created_date
-                      })
-          end
-
-          apps
-        end
+      { name: app_name, date: created_date }
     end
 
     def confirm_action

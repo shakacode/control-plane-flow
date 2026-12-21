@@ -127,6 +127,20 @@ describe Command::CleanupStaleApps do
       expect(cleanup).to have_received(:stop).with(%w[web cache]).once
     end
 
+    it "continues discovery past a failing app and reports it after processing valid apps" do
+      allow(command).to receive_messages(validate_recorded_stops!: nil, confirm_action: true)
+      gvcs = [
+        { "name" => "preview-41", "created" => "2020-01-01T00:00:00Z" },
+        { "name" => "preview-42", "created" => "2020-01-01T00:00:00Z" }
+      ]
+      allow(client).to receive(:gvc_query).with("preview").and_return("items" => gvcs)
+      allow(client).to receive(:query_images).with("preview-41").and_raise("image query failed")
+      allow(client).to receive(:query_images).with("preview-42").and_return("items" => [])
+
+      expect { command.call }.to raise_error(/Review cleanup failed for preview-41/)
+      expect(cleanup).to have_received(:stop).with(%w[web cache]).once
+    end
+
     it "rejects bad configuration before locking" do
       allow(config).to receive(:find_app_config).with("preview-42").and_return(nil)
       expect { command.send(:process_app, "preview-42") }.to raise_error(ReviewCleanup::Failure)

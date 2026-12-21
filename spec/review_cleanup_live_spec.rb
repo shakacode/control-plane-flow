@@ -81,18 +81,28 @@ RSpec.describe ReviewCleanup, :slow do
     helper(dir, "deployment_lock", "release")
   end
 
-  # The synchronous helpers have exited. Only this dispatch can own the random fixture.
-  def fixture_lock
+  def receipt_lock(dir)
+    path = File.join(dir, "receipt.json")
+    return unless File.exist?(path)
+
+    data = JSON.parse(File.read(path))
+    return unless data["org"] == org && data["app"] == app && data["owner"] == owner && !data["id"].to_s.empty?
+
+    [data.fetch("id"), owner]
+  end
+
+  # Only delete a retained lock whose exact acquired ID still matches this run's receipt.
+  def fixture_lock(dir)
     lock = request(:get, mutex)
     return unless lock
 
-    run = %w[GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_ATTEMPT].map { |key| ENV.fetch(key) }.join(":")
-    actor = lock.dig("tags", "cpflow/deploy-owner")
-    known = actor == owner || actor.to_s.match?(/\Acleanup:#{Regexp.escape(run)}:[\da-f-]{36}\z/)
-    raise "Inspect foreign lock for #{app}" unless known && lock.dig("tags", "cpflow/app") == app
-    raise "Missing lock identity" if lock["id"].to_s.empty?
+    expected = receipt_lock(dir)
+    actual = [lock["id"], lock.dig("tags", "cpflow/deploy-owner")]
+    unless expected && lock.dig("tags", "cpflow/app") == app && actual == expected
+      raise "Inspect unverified or foreign lock for #{app}"
+    end
 
-    [lock.fetch("id"), actor]
+    actual
   end
 
   def remove_app
@@ -104,14 +114,14 @@ RSpec.describe ReviewCleanup, :slow do
     wait_for { request(:get, gvc).nil? }
   end
 
-  def remove_fixture
-    held = fixture_lock
+  def remove_fixture(dir)
+    held = fixture_lock(dir)
     remove_app
     request(:delete, image_path) if request(:get, image_path)
     wait_for { request(:get, image_path).nil? }
     return unless held
 
-    raise "Changed lock for #{app}" unless fixture_lock == held
+    raise "Changed lock for #{app}" unless fixture_lock(dir) == held
 
     request(:delete, mutex)
     wait_for { request(:get, mutex).nil? }
@@ -135,7 +145,7 @@ RSpec.describe ReviewCleanup, :slow do
       expect(row.dig("tags", "cpflow/age-stop")).to eq("#{row.fetch('id')}:#{row.fetch('version')}")
       verify_app(dir, "resume")
     ensure
-      remove_fixture
+      remove_fixture(dir)
     end
   end
 end
