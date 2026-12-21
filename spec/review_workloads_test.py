@@ -12,6 +12,8 @@ from review_workloads import LockError, MARKER, Pending, ReviewWorkloads, ready_
 
 
 IMAGE = "/org/example/image/preview-42:8_abc1234"
+DIGEST = "sha256:" + "a" * 64
+DIGEST_IMAGE = f"{IMAGE}@{DIGEST}"
 
 
 def workload(role):
@@ -40,6 +42,7 @@ class ReviewTests(unittest.TestCase):
         self.roles = ["web", "cache"]
         self.rows = {role: workload(role) for role in self.roles}
         self.locations = {"web": [location(IMAGE)], "cache": [location("cache:stable")]}
+        self.image_details = {"name": "preview-42:8_abc1234", "digest": DIGEST}
         self.writes = []
 
     def cli(self, args, **kwargs):
@@ -51,6 +54,11 @@ class ReviewTests(unittest.TestCase):
         return Mock(stdout=json.dumps(row), returncode=0)
 
     def request(self, method, path, body=None):
+        if path == IMAGE:
+            self.assertEqual(method, "GET")
+            if isinstance(self.image_details, Exception):
+                raise self.image_details
+            return deepcopy(self.image_details)
         role, *tail = path.removeprefix(self.app.path + "/").split("/")
         if tail:
             self.assertEqual(tail, ["deployment"])
@@ -166,6 +174,36 @@ class ReviewTests(unittest.TestCase):
         self.rows["web"]["spec"]["containers"][0]["image"] = "old"
         with self.assertRaisesRegex(Pending, "stale image"):
             self.verify()
+
+    def test_verified_digest_image_ref_is_accepted(self):
+        self.rows["web"]["spec"]["containers"][0]["image"] = DIGEST_IMAGE
+        self.locations["web"] = [location(DIGEST_IMAGE)]
+        self.verify()
+        self.locations["web"] = [location(IMAGE)]
+        self.verify()
+
+    def test_unverified_or_wrong_digest_image_ref_is_rejected(self):
+        wrong = f"{IMAGE}@sha256:{'b' * 64}"
+        self.rows["web"]["spec"]["containers"][0]["image"] = wrong
+        self.locations["web"] = [location(wrong)]
+        with self.assertRaisesRegex(Pending, "stale image"):
+            self.verify()
+        self.rows["web"]["spec"]["containers"][0]["image"] = DIGEST_IMAGE
+        self.locations["web"] = [location(wrong)]
+        with self.assertRaisesRegex(Pending, "stale image"):
+            self.verify()
+        other_tag = f"/org/example/image/preview-42:7_old@{DIGEST}"
+        self.rows["web"]["spec"]["containers"][0]["image"] = other_tag
+        self.locations["web"] = [location(other_tag)]
+        with self.assertRaisesRegex(Pending, "stale image"):
+            self.verify()
+        self.rows["web"]["spec"]["containers"][0]["image"] = DIGEST_IMAGE
+        self.locations["web"] = [location(DIGEST_IMAGE)]
+        for bad_details in ({}, {"digest": "sha256:short"}, LockError("unreachable")):
+            with self.subTest(bad_details=bad_details):
+                self.image_details = bad_details
+                with self.assertRaisesRegex(Pending, "digest"):
+                    self.verify()
 
     @patch("review_workloads.time.sleep")
     def test_partial_replica_timeout(self, sleep):

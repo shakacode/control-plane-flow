@@ -133,8 +133,21 @@ class ReviewWorkloads:
             pass
         raise Pending(f"{role}: CLI workload status unavailable")
 
+    def digest_image(self, image, cache):
+        if "value" not in cache:
+            try:
+                details = self.lock.request("GET", image)
+            except LockError:
+                raise Pending("image digest unavailable") from None
+            digest = details.get("digest") if isinstance(details, dict) else None
+            if not isinstance(digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+                raise Pending("image digest unavailable")
+            cache["value"] = f"{image}@{digest}"
+        return cache["value"]
+
     def verify(self, location, images, roles, image):
         self.lock.verify()
+        digest_cache = {}
         for role in roles:
             row = self.cli("get", role)
             if row.get("name") != role:
@@ -153,7 +166,12 @@ class ReviewWorkloads:
                 container = images[role]
                 configured = [c.get("image") for c in row["spec"]["containers"] if c["name"] == container]
                 running = version["containers"].get(container, {})
-                if configured != [image] or running.get("image") != image or running.get("ready") is not True:
+                running_image = running.get("image")
+                allowed = {image}
+                if any(isinstance(ref, str) and ref.startswith(image + "@") for ref in (*configured, running_image)):
+                    allowed.add(self.digest_image(image, digest_cache))
+                if (len(configured) != 1 or configured[0] not in allowed
+                        or running_image not in allowed or running.get("ready") is not True):
                     raise Pending(f"{role}: stale image or unhealthy container")
         self.lock.verify()
 
