@@ -94,6 +94,8 @@ module Command
       now = DateTime.now
       stale_days = config[:stale_app_image_deployed_days]
       cp.gvc_query(config.app)["items"].filter_map do |gvc|
+        next if config.options[:record_stops] && !numbered_review_app?(gvc["name"])
+
         stale_app_entry(gvc, now, stale_days)
       rescue StandardError => e
         record_discovery_failure!(gvc["name"], e)
@@ -147,7 +149,7 @@ module Command
     end
 
     def record_stops(app)
-      return unless app.match?(/\A#{Regexp.escape(config.app)}-[1-9]\d*\z/)
+      return unless numbered_review_app?(app)
 
       workloads = recorded_workloads(app)
 
@@ -158,6 +160,10 @@ module Command
       raise
     rescue StandardError => e
       raise ReviewCleanup::Failure, "Review cleanup failed for #{app} (#{e.class}). Check configuration and app state."
+    end
+
+    def numbered_review_app?(name)
+      name.match?(/\A#{Regexp.escape(config.app)}-[1-9]\d*\z/)
     end
 
     def recorded_workloads(app)

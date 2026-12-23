@@ -26,9 +26,19 @@ RSpec.describe ReviewCleanup do
   end
 
   it "does not release on an interrupted stop" do
-    allow(cleanup).to receive(:system).and_return(true, false)
+    allow(cleanup).to receive(:system) { |*args| args[3] == "acquire" || Kernel.system("exit 1") }
     expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/Inspect the deployment lock/)
     expect(cleanup).to have_received(:system).twice
+  end
+
+  it "releases its lock when a failed stop wrote nothing" do
+    calls = []
+    allow(cleanup).to receive(:system) do |*args|
+      calls << args[3]
+      args[3] == "stop" ? Kernel.system("exit #{described_class::NOTHING_WRITTEN}") : true
+    end
+    expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/changed nothing/)
+    expect(calls).to eq(%w[acquire stop release])
   end
 
   it "rejects a collision before inspecting the app" do
@@ -47,7 +57,8 @@ RSpec.describe ReviewCleanup do
     workflow = YAML.safe_load_file(path)
     inputs = workflow.fetch("on", workflow[true]).dig("workflow_call", "inputs")
     expect(inputs.fetch("record_stops")).to include("default" => false, "type" => "boolean")
-    stop, delete = workflow.dig("jobs", "cleanup", "steps").last(2)
+    steps = workflow.dig("jobs", "cleanup", "steps").to_h { |step| [step["name"], step] }
+    stop, delete = steps.values_at("Record stale review app stops", "Remove stale review apps")
     expect(stop.fetch("if")).to eq("inputs.record_stops")
     expect(stop.fetch("run")).to include("--mode=stop --record-stops")
     expect(delete.fetch("if")).to include("!inputs.record_stops")
@@ -68,13 +79,13 @@ RSpec.describe ReviewCleanup do
     path = File.expand_path("../.github/workflows/cpflow-deploy-review-app.yml", __dir__)
     steps = YAML.safe_load_file(path).dig("jobs", "deploy", "steps")
     operations = steps.select { |step| step["uses"].to_s.end_with?("/cpflow-review-workloads") }
-    expect(operations.map { |step| step.dig("with", "operation") }).to eq(%w[resume check check verify])
+    expect(operations.map { |step| step.dig("with", "operation") }).to eq(%w[validate resume resume check verify])
     expect(operations).to all(include("if" => include("inputs.review_app_rollout != ''")))
     lock = steps.find { |step| step["id"] == "deploy-lock" }
     expect(lock["if"]).to include("inputs.deployment_lock || inputs.review_app_rollout")
     names = steps.map { |step| step["name"] }
-    order = [lock["name"], operations.first["name"], "Build Docker image", operations[1]["name"],
-             "Refresh existing review app templates", operations[2]["name"], "Deploy to Control Plane",
+    order = [operations.first["name"], lock["name"], operations[1]["name"], "Build Docker image", operations[2]["name"],
+             "Refresh existing review app templates", operations[3]["name"], "Deploy to Control Plane",
              "Wait for deployment health", operations.last["name"], "Finalize deployment status",
              "Release shared deployment lock"].map { |item| names.index(item) }
     expect(order).to eq(order.sort)

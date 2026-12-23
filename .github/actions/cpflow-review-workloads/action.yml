@@ -2,11 +2,11 @@ name: Check review workloads
 description: Inspect the locked review app before changes or verify its regional rollout.
 inputs:
   operation:
-    description: resume, check or verify
+    description: validate, resume, check or verify
     required: true
   token:
-    description: Control Plane token
-    required: true
+    description: Control Plane token (not needed to validate)
+    default: ""
   policy:
     description: Required workload and location policy as JSON
     required: true
@@ -25,7 +25,7 @@ runs:
         BUILT_IMAGE: ${{ inputs.image }}
       run: |
         set -euo pipefail
-        case "$OPERATION" in resume|check|verify) ;; *) exit 1 ;; esac
+        case "$OPERATION" in validate|resume|check|verify) ;; *) exit 1 ;; esac
         timeout 300 python3 -B "$GITHUB_ACTION_PATH/../../scripts/review_workloads.py" "$OPERATION" \
           --org "$CPLN_ORG" --app "$APP_NAME" --owner "$DEPLOY_OWNER" \
           --receipt "$RUNNER_TEMP/cpflow-deploy-lock.json" --policy "$ROLLOUT_POLICY" \

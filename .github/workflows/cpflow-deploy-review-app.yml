@@ -874,6 +874,13 @@ jobs:
           app_name: ${{ steps.review-config.outputs.app_name }}
           working_directory: app
 
+      - name: Validate review workload policy
+        if: inputs.review_app_rollout != '' && steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true'
+        uses: ./.cpflow/.github/actions/cpflow-review-workloads
+        with:
+          operation: validate
+          policy: ${{ inputs.review_app_rollout }}
+
       - name: Acquire shared deployment lock
         id: deploy-lock
         if: (inputs.deployment_lock || inputs.review_app_rollout != '') && steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true'
@@ -1012,11 +1019,13 @@ jobs:
           set -euo pipefail
           cpflow setup-app -a "${APP_NAME}" --org "${CPLN_ORG}"
 
+      # Refresh restarts suspended workloads, so refuse a manual stop made since the first resume.
+      # Unlike check, resume allows a workload that this refresh will create.
       - name: Check suspensions before template refresh
         if: inputs.review_app_rollout != '' && steps.check-app.outputs.exists == 'true'
         uses: ./.cpflow/.github/actions/cpflow-review-workloads
         with:
-          operation: check
+          operation: resume
           token: ${{ secrets.CPLN_TOKEN_STAGING }}
           policy: ${{ inputs.review_app_rollout }}
 

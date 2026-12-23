@@ -178,6 +178,20 @@ class TransportTests(unittest.TestCase):
             self.assertNotIn("secret-token", str(failure.exception))
             self.assertNotIn("private response", str(failure.exception))
 
+    def test_only_an_absent_or_brief_failure_is_distinguished(self):
+        lock = MODULE.DeploymentLock("sample-staging", "sample-review-42", "github:one", "unused")
+        errors = {code: urllib.error.HTTPError("https://api.cpln.io", code, "", {}, io.BytesIO())
+                  for code in (403, 404, 429, 502)}
+        expected = [(errors[403], MODULE.LockError), (errors[404], MODULE.NotFound), (errors[429], MODULE.Transient),
+                    (errors[502], MODULE.Transient), (urllib.error.URLError("reset"), MODULE.Transient)]
+        with patch.dict("os.environ", {"CPLN_TOKEN": "token"}), \
+                patch.object(MODULE.urllib.request, "build_opener") as build:
+            for error, kind in expected:
+                build.return_value.open.side_effect = error
+                with self.subTest(error=error), self.assertRaises(MODULE.LockError) as failure:
+                    lock.request("GET", lock.path)
+                self.assertIs(type(failure.exception), kind)
+
 
 if __name__ == "__main__":
     unittest.main()

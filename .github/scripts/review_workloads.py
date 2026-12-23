@@ -9,10 +9,11 @@ import subprocess
 import sys
 import time
 
-from deployment_lock import DeploymentLock, LockError
+from deployment_lock import DeploymentLock, LockError, NotFound, Transient
 
 
 MARKER = "cpflow/age-stop"
+NOTHING_WRITTEN = 3  # Exit status of a stop that failed before its first write.
 
 
 class Pending(Exception):
@@ -80,10 +81,14 @@ def ready_version(status, revision):
 class ReviewWorkloads:
     def __init__(self, lock):
         self.lock = lock
+        self.write_started = False
         self.path = f"/org/{lock.org}/gvc/{lock.app}/workload"
 
     def read(self, role):
-        row = self.lock.request("GET", f"{self.path}/{name(role)}")
+        try:
+            row = self.lock.request("GET", f"{self.path}/{name(role)}")
+        except NotFound:
+            raise NotFound(f"{role}: workload not found.") from None
         if row.get("name") != role:
             raise LockError(f"{role}: unexpected workload identity.")
         stamp(row)
@@ -98,6 +103,7 @@ class ReviewWorkloads:
         if (stamp(current) != stamp(row) or suspended(current) != suspended(row)
                 or current.get("tags", {}).get(MARKER) != row.get("tags", {}).get(MARKER)):
             raise LockError(f"{role}: workload changed during inspection.")
+        self.write_started = True
         result = self.lock.request("PATCH", f"{self.path}/{role}", {
             "tags": {MARKER: marker}, "spec": {"defaultOptions": {"suspend": stop}},
         })
@@ -109,7 +115,13 @@ class ReviewWorkloads:
         self.lock.verify()
         changes = {}
         for role in roles:
-            row = self.read(role)
+            try:
+                row = self.read(role)
+            except NotFound:
+                if operation != "resume":
+                    raise
+                print(f"{role}: absent, nothing to resume", flush=True)
+                continue
             if operation == "stop":
                 if not suspended(row):
                     changes[role] = row
@@ -181,10 +193,12 @@ class ReviewWorkloads:
                 self.verify(location, images, roles, image)
                 print(f"Verified {image} in {location}", flush=True)
                 return
-            except Pending as error:
+            except (Pending, Transient) as error:
                 print(error, file=sys.stderr, flush=True)
-                if attempt < 11:
-                    time.sleep(10)
+            except (KeyError, TypeError, AttributeError):
+                print("Incomplete workload status", file=sys.stderr, flush=True)
+            if attempt < 11:
+                time.sleep(10)
         raise LockError("Regional readiness timed out.")
 
 
@@ -195,9 +209,31 @@ def unique_keys(pairs):
     return result
 
 
+def validate_policy(options):
+    try:
+        policy = json.loads(options.policy, object_pairs_hook=unique_keys)
+        if set(policy) - {"images", "dependencies", "location"}:
+            raise LockError("Unknown workload policy key.")
+        images, dependencies = policy["images"], policy.get("dependencies", [])
+        if not isinstance(images, dict) or not images or not isinstance(dependencies, list):
+            raise LockError("Expected an image workload map and optional dependency list.")
+        roles = [name(role) for role in [*images, *dependencies]]
+        if len(set(roles)) != len(roles):
+            raise LockError("Duplicate workload in policy.")
+        for container in images.values():
+            name(container)
+        if options.operation != "stop":
+            name(policy["location"])
+            if options.primary not in images:
+                raise LockError("Primary workload missing from the image map.")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise LockError("Workload policy must be a JSON object with images and location.") from None
+    return images, roles, policy.get("location")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("operation", choices=("stop", "resume", "check", "verify"))
+    parser.add_argument("operation", choices=("validate", "stop", "resume", "check", "verify"))
     for key in ("org", "app", "owner", "receipt", "policy"):
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--primary")
@@ -207,29 +243,23 @@ def main():
         raise LockError("Review workload checks require the default Control Plane API.")
     if not re.fullmatch(r".+-[1-9][0-9]*", options.app):
         raise LockError("Expected a numbered review app.")
+    images, roles, location = validate_policy(options)
+    if options.operation == "validate":
+        return
     lock = DeploymentLock(options.org, options.app, options.owner, options.receipt)
     workloads = ReviewWorkloads(lock)
-    policy = json.loads(options.policy, object_pairs_hook=unique_keys)
-    if set(policy) - {"images", "dependencies", "location"}:
-        raise LockError("Unknown workload policy key.")
-    images, dependencies = policy["images"], policy.get("dependencies", [])
-    if not isinstance(images, dict) or not images or not isinstance(dependencies, list):
-        raise LockError("Expected an image workload map and optional dependency list.")
-    roles = [name(role) for role in [*images, *dependencies]]
-    if len(set(roles)) != len(roles):
-        raise LockError("Duplicate workload in policy.")
-    for container in images.values():
-        name(container)
-    if options.operation != "stop":
-        name(policy["location"])
-        if options.primary not in images:
-            raise LockError("Primary workload missing from the image map.")
     if options.operation == "verify":
         if not re.fullmatch(re.escape(options.app) + r":[0-9]+_(?:[a-f0-9]{7}|[a-f0-9]{40})", options.image or ""):
             raise LockError("Expected the numbered image for this review app.")
-        workloads.wait(name(policy["location"]), images, roles, f"/org/{lock.org}/image/{options.image}")
-    else:
+        workloads.wait(location, images, roles, f"/org/{lock.org}/image/{options.image}")
+        return
+    try:
         workloads.preflight(roles, options.operation)
+    except (LockError, KeyError, TypeError, ValueError, AttributeError, OSError) as error:
+        if options.operation != "stop" or workloads.write_started:
+            raise
+        print(error if isinstance(error, LockError) else "Unknown workload or lock state.", file=sys.stderr)
+        sys.exit(NOTHING_WRITTEN)
 
 
 if __name__ == "__main__":

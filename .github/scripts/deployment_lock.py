@@ -17,6 +17,14 @@ class LockError(Exception):
     pass
 
 
+class NotFound(LockError):
+    """The API confirmed that the resource is absent."""
+
+
+class Transient(LockError):
+    """The API gave no usable answer; a later read may succeed."""
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -52,9 +60,11 @@ class DeploymentLock:
                     raise LockError(f"Lock {method} returned HTTP {response.status}; refusing to proceed.")
                 return json.load(response) if method in ("GET", "PATCH") else None
         except urllib.error.HTTPError as error:
-            raise LockError(f"Lock {method} returned HTTP {error.code}; lock may be held or inaccessible.") from None
+            kind = (NotFound if error.code == 404
+                    else Transient if error.code == 429 or error.code >= 500 else LockError)
+            raise kind(f"Lock {method} returned HTTP {error.code}; lock may be held or inaccessible.") from None
         except (OSError, ValueError):
-            raise LockError(f"Lock {method} did not complete reliably; retain any existing lock.") from None
+            raise Transient(f"Lock {method} did not complete reliably; retain any existing lock.") from None
 
     def acquire(self):
         if self.receipt.exists():

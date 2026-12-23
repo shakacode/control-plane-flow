@@ -956,9 +956,9 @@ A running workload receives the reserved `cpflow/age-stop` tag in the same patch
 as its suspension. The tag records the workload ID and next version. Cleanup
 verifies the response and leaves pre-existing stops alone. A missing configured
 workload blocks the entire app, including writes to the remaining roles.
-Cleanup checks configuration before locking. If the age lookup fails, it
-releases the verified lock. If the stop helper fails, it retains the lock
-because writes may still be in flight. The sweep continues with the next app
+Cleanup checks configuration before locking. If the age lookup fails, or the
+stop helper fails before its first write, it releases the verified lock. Once a
+write may have started, a failure retains the lock. The sweep continues with the next app
 and reports failures at the end. Match the owner printed in the cleanup log
 against the retained lock before following the recovery procedure above.
 A deployment that refuses to resume also retains its lock. Keep the tag out of
@@ -969,7 +969,11 @@ console might leave the recorded version intact.
 For the reusable deploy workflow, supply a JSON string as the
 `review_app_rollout` input. It enables the shared lock. Map each workload that
 runs the built image to its container name, including the primary workload.
-List all other required workloads as dependencies. Rollout verification
+List every other workload in `app_workloads` and `additional_workloads` as a
+dependency. Cleanup stops all of them, but deployment inspects only the ones in
+this policy. For a workload you leave out, a manual stop does not block
+deployment, and a template refresh restarts it if it has a template. Without a
+refresh it stays suspended until you start it. Rollout verification
 currently supports only always-on workloads with a positive desired replica
 count; exclude scale-to-zero and cron workloads, and leave this option disabled
 if any required workload cannot maintain a positive desired replica count. For
@@ -981,23 +985,28 @@ with:
     {"location":"aws-us-east-2","images":{"web":"web","worker":"worker"},"dependencies":["cache"]}
 ```
 
+The job validates the policy before it takes the lock or creates an app.
 On an existing app the job checks every listed workload before it resumes any.
-Only an exact ID and version match permits a resume. A missing workload, unknown
-state, manual stop or changed version blocks deployment. Both cleanup and
+Only an exact ID and version match permits a resume. An unknown state, manual
+stop or changed version blocks deployment. A workload the API reports as absent
+has nothing to resume, so a pull request can add one through its template; it
+must exist before the deploy step. Both cleanup and
 deployment reject regional suspension overrides in `spec.localOptions`.
-Before template refresh and deployment, including after a fresh setup, the
-job rejects any suspension. After the existing endpoint check, the job uses
+The job repeats that resume step just before template refresh. Before deployment,
+including after a fresh setup, it rejects any suspension. After the existing endpoint check, the job uses
 the Control Plane CLI to verify a single current regional rollout,
 fully ready replicas, drained older versions and configured and running images.
-The check tries up to twelve times with a five-minute outer timeout.
+The check tries up to twelve times with a five-minute outer timeout. Brief API
+failures and incomplete status use up a try; a lost lock ends the check at once.
 On failure inspect the named workload and follow the retained-lock procedure.
 A partial update requires inspection before retrying.
 
 Other providers can use `.github/scripts/review_workloads.py` alongside
 `deployment_lock.py` from the same revision. Pass the same `--org`, `--app`,
 `--owner` and `--receipt` as acquisition, plus `--policy` with the JSON above
-and `--primary web`. Run `resume` only on an existing app before building,
-`check` before template and deployment writes, then `verify --image "$image"`
+and `--primary web`. Run `validate` before acquiring the lock. Run `resume` only on an
+existing app, before building and again before template writes, `check` before
+deployment writes, then `verify --image "$image"`
 with the exact pushed name, such as `preview-42:12_abc1234`. Bound each invocation
 with a job timeout. Keep the lock through your own endpoint check and release
 only after success. Verify contention, stop attribution and the regional

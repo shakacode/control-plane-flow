@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "English"
 require "securerandom"
 require "tmpdir"
 
@@ -7,6 +8,8 @@ require "tmpdir"
 class ReviewCleanup
   class Failure < RuntimeError; end
 
+  # review_workloads.py exits with this status when a stop fails before its first write.
+  NOTHING_WRITTEN = 3
   SCRIPTS = File.expand_path("../../.github/scripts", __dir__)
 
   def initialize(controlplane, app)
@@ -30,6 +33,11 @@ class ReviewCleanup
   def stop(workloads)
     @stop_started = true
     run("review_workloads", "stop", "--policy", JSON.generate(images: workloads.to_h { |name| [name, name] }))
+  rescue Failure
+    raise unless $CHILD_STATUS&.exitstatus == NOTHING_WRITTEN
+
+    @stop_started = false
+    raise Failure, "Review cleanup changed nothing for #{@app}. Fix the reported problem before retrying."
   end
 
   private
@@ -38,7 +46,7 @@ class ReviewCleanup
     @stop_started = false
     yield
   rescue StandardError
-    # The age lookup cannot leave remote work running. A stop attempt can.
+    # Only a stop that may have written can leave remote work running.
     run("deployment_lock", "release") unless @stop_started
     raise
   end

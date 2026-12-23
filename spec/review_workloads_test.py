@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
+import review_workloads
+from deployment_lock import NotFound, Transient
 from review_workloads import LockError, MARKER, Pending, ReviewWorkloads, ready_version
 
 
@@ -59,10 +61,9 @@ class ReviewTests(unittest.TestCase):
             if isinstance(self.image_details, Exception):
                 raise self.image_details
             return deepcopy(self.image_details)
-        role, *tail = path.removeprefix(self.app.path + "/").split("/")
-        if tail:
-            self.assertEqual(tail, ["deployment"])
-            return {"items": self.locations[role]}
+        role = path.removeprefix(self.app.path + "/")
+        if role not in self.rows:
+            raise NotFound("missing")
         row = self.rows[role]
         if method == "PATCH":
             self.writes.append(role)
@@ -137,6 +138,65 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(LockError):
             self.app.preflight(self.roles, "check")
         self.assertEqual(self.writes, self.roles)
+
+    def test_resume_skips_only_a_workload_confirmed_absent(self):
+        self.app.preflight(self.roles, "stop")
+        self.app.preflight([*self.roles, "new"], "resume")
+        self.assertEqual(self.writes, self.roles * 2)
+        for operation in ("check", "stop"):
+            with self.assertRaisesRegex(LockError, "new: workload not found"):
+                self.app.preflight([*self.roles, "new"], operation)
+        self.lock.request.side_effect = LockError("unreadable")
+        with self.assertRaisesRegex(LockError, "unreadable"):
+            self.app.preflight(["new"], "resume")
+        self.assertEqual(self.writes, self.roles * 2)
+
+    def run_main(self, operation, policy):
+        args = ["review_workloads.py", operation, "--org", "example", "--app", "preview-42", "--owner", "me",
+                "--receipt", "unused", "--policy", policy, "--primary", "web"]
+        with patch.object(sys, "argv", args), patch("review_workloads.DeploymentLock", return_value=self.lock):
+            review_workloads.main()
+
+    def test_failed_stop_reports_whether_a_write_may_have_started(self):
+        policy = json.dumps({"images": {"web": "web", "new": "new"}})
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_main("stop", policy)
+        self.assertEqual(stopped.exception.code, review_workloads.NOTHING_WRITTEN)
+        self.assertFalse(self.writes)
+        self.rows["new"] = workload("new")
+        send = self.lock.request.side_effect
+
+        def fail_patch(method, path, body=None):
+            if method == "PATCH":
+                raise Transient("timed out")
+            return send(method, path, body)
+        self.lock.request.side_effect = fail_patch
+        with self.assertRaises(Transient):
+            self.run_main("stop", policy)
+
+    def test_policy_is_validated_without_any_request(self):
+        good = {"location": "west", "images": {"web": "web"}, "dependencies": ["cache"]}
+        self.run_main("validate", json.dumps(good))
+        for bad in ("{", "[]", json.dumps({**good, "images": {"worker": "worker"}}),
+                    json.dumps({"location": "west"}), json.dumps({"images": {"web": "web"}})):
+            with self.subTest(bad=bad), self.assertRaises(LockError):
+                self.run_main("validate", bad)
+        self.lock.request.assert_not_called()
+        self.lock.verify.assert_not_called()
+
+    @patch("review_workloads.time.sleep")
+    def test_wait_retries_brief_failures_but_not_a_lost_lock(self, sleep):
+        args = ("west", {"web": "web"}, self.roles, IMAGE)
+        self.lock.verify.side_effect = [Transient("HTTP 502"), None, None, None]
+        status = self.rows["cache"].pop("status")
+        sleep.side_effect = lambda _: sleep.call_count == 2 and self.rows["cache"].update(status=status)
+        self.app.wait(*args)
+        self.assertEqual(sleep.call_count, 2)
+        for lost in (LockError("ownership changed"), NotFound("HTTP 404")):
+            self.lock.verify.side_effect = lost
+            with self.assertRaisesRegex(LockError, str(lost)):
+                self.app.wait(*args)
+        self.assertEqual(sleep.call_count, 2)
 
     def test_cli_must_confirm_latest_for_every_role(self):
         self.rows["cache"]["status"]["readyLatest"] = False

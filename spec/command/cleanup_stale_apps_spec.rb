@@ -44,7 +44,7 @@ describe Command::CleanupStaleApps do
   end
 
   describe "#stale_apps" do
-    let(:config) { instance_double(Config, app: "dummy-test") }
+    let(:config) { instance_double(Config, app: "dummy-test", options: {}) }
     let(:cp) { instance_double(Controlplane) }
     let(:command) { described_class.new(config) }
     let(:gvc) { { "name" => "dummy-test-image-less", "created" => "2000-01-01T00:00:00Z" } }
@@ -139,6 +139,14 @@ describe Command::CleanupStaleApps do
 
       expect { command.call }.to raise_error(/Review cleanup failed for preview-41/)
       expect(cleanup).to have_received(:stop).with(%w[web cache]).once
+    end
+
+    it "never inspects apps outside the numbered prefix" do
+      allow(command).to receive(:validate_recorded_stops!)
+      gvcs = %w[other-preview-42 preview-production].map { |name| { "name" => name, "created" => "2020-01-01" } }
+      allow(client).to receive(:gvc_query).with("preview").and_return("items" => gvcs)
+
+      expect { command.call }.to output(/No stale apps found/).to_stderr
     end
 
     it "rejects bad configuration before locking" do
