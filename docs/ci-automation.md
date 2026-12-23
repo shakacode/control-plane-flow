@@ -969,8 +969,9 @@ and reports failures at the end. Match the owner printed in the cleanup log
 against the retained lock before following the recovery procedure above.
 A deployment that refuses to resume also retains its lock. Keep the tag out of
 templates. Use `cpflow ps:stop` under the lock to mark a stop intentional, even
-when the workload is already suspended. Repeating an unchanged flag in the
-console might leave the recorded version intact.
+when the workload is already suspended. `ps:stop` and `ps:start` replace the tag
+only when it is a cleanup record for that workload, and keep any other value.
+Repeating an unchanged flag in the console might leave the recorded version intact.
 
 For the reusable deploy workflow, supply a JSON string as the
 `review_app_rollout` input. It enables the shared lock. Map each workload that

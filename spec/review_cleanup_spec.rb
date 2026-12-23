@@ -64,15 +64,44 @@ RSpec.describe ReviewCleanup do
     expect(delete.fetch("if")).to include("!inputs.record_stops")
   end
 
-  it "invalidates the age marker on a manual stop even if already suspended" do
-    client = Controlplane.new(instance_double(Config, app: app, org: nil))
-    row = { "spec" => { "defaultOptions" => { "suspend" => true } }, "tags" => { "cpflow/age-stop" => "id:2" } }
-    allow(client).to receive(:fetch_workload!).and_return(row)
-    allow(client.api).to receive(:update_workload)
-    client.set_workload_suspend("web", true)
-    expect(client.api).to have_received(:update_workload).with(
-      org: nil, gvc: app, workload: "web", data: include("tags" => { "cpflow/age-stop" => "manual" })
-    )
+  describe "the age marker on ordinary start and stop" do
+    let(:client) { Controlplane.new(instance_double(Config, app: app, org: nil)) }
+
+    def marker_after(tag, suspend: true, **options)
+      row = { "id" => "id-web", "version" => 5, "tags" => { "cpflow/age-stop" => tag, "team" => "a" },
+              "spec" => { "defaultOptions" => { "suspend" => true } } }
+      allow(client).to receive_messages(fetch_workload!: row, fetch_workload: row)
+      sent = nil
+      allow(client.api).to receive(:update_workload) { |data:, **| sent = data }
+      client.set_workload_suspend("web", suspend, app, **options)
+      expect(sent.dig("tags", "team")).to eq("a")
+      sent.dig("tags", "cpflow/age-stop")
+    end
+
+    it "invalidates every record of this workload, even when already suspended" do
+      # A record one version ahead could match once this very update raises the version.
+      %w[id-web:5 id-web:4 id-web:6].each { |record| expect(marker_after(record)).to eq("manual") }
+      expect(marker_after("id-web:5", suspend: false)).to eq("manual")
+      expect(marker_after("manual")).to eq("manual")
+    end
+
+    it "adds no marker to a workload without tags" do
+      row = { "id" => "id-web", "spec" => { "defaultOptions" => {} } }
+      allow(client).to receive(:fetch_workload!).and_return(row)
+      allow(client.api).to receive(:update_workload)
+      client.set_workload_suspend("web", true)
+      expect(client.api).to have_received(:update_workload)
+        .with(org: nil, gvc: app, workload: "web",
+              data: { "id" => "id-web", "spec" => { "defaultOptions" => { "suspend" => true } } })
+    end
+
+    it "keeps a value that is not a record of this workload" do
+      ["nightly", "id-other:5", "id-web", "id-web:0005", "id-web:5:x", "xid-web:5", "id-web:5\nx"].each do |value|
+        expect(marker_after(value)).to eq(value) # ps:stop
+        expect(marker_after(value, suspend: false)).to eq(value) # ps:start
+        expect(marker_after(value, missing_ok: true)).to eq(value) # cleanup-stale-apps --mode=stop
+      end
+    end
   end
 
   it "gates recovery, refresh and success under the same optional lock" do
