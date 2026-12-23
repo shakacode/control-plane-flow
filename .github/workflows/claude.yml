@@ -147,5 +147,5 @@ jobs:
           # Optional: Add claude_args to customize behavior and configuration
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
-          # acceptEdits keeps denying commands that no allow rule covers. The default, auto mode, can approve them after a safety review.
+          # Keep acceptEdits, so a command that would need approval is denied. In auto mode, the default, a safety review can approve it.
           claude_args: --permission-mode acceptEdits
