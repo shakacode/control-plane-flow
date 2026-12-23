@@ -25,9 +25,9 @@ def workload(role):
                      "containers": [{"name": role, "image": IMAGE}]}}
 
 
-def location(image):
+def location(image, name="web"):
     container = {"image": image, "ready": True, "resources": {"replicas": 1, "replicasReady": 1}}
-    active = {"workload": 3, "desiredScale": 1, "ready": True, "containers": {"web": container}}
+    active = {"workload": 3, "desiredScale": 1, "ready": True, "containers": {name: container}}
     return {"name": "west", "status": {
         "ready": True, "deploying": False, "lastProcessedVersion": 4,
         "expectedDeploymentVersion": 3, "desiredScale": 1, "versions": [active]}}
@@ -43,10 +43,11 @@ class ReviewTests(unittest.TestCase):
         self.app = ReviewWorkloads(self.lock)
         self.roles = ["web", "cache"]
         self.rows = {role: workload(role) for role in self.roles}
-        self.locations = {"web": [location(IMAGE)], "cache": [location("cache:stable")]}
+        self.locations = {"web": [location(IMAGE)], "cache": [location("cache:stable", "cache")]}
         self.image_details = {"name": "preview-42:8_abc1234", "digest": DIGEST}
         self.writes = []
         self.app_exists = True
+        self.listing = {}
 
     def cli(self, args, **kwargs):
         _, _, operation, role, *flags = args
@@ -63,7 +64,7 @@ class ReviewTests(unittest.TestCase):
                 raise self.image_details
             return deepcopy(self.image_details)
         if path == self.app.path:  # The API lists nothing, without an error, for an absent app.
-            return {"items": [{"name": role} for role in self.rows]}
+            return {"items": [{"name": role} for role in self.rows], **self.listing}
         if path == self.app.path.removesuffix("/workload"):
             if not self.app_exists:
                 raise NotFound("missing")
@@ -154,15 +155,18 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(LockError, "new: workload not found"):
                 self.app.preflight([*self.roles, "new"], operation)
         self.app_exists = False
-        with self.assertRaises(NotFound):
+        with self.assertRaisesRegex(LockError, "new: could not confirm"):
             self.app.preflight(["new"], "resume")
         self.app_exists = True
+        for self.listing in ({"items": {}}, {"links": [{"rel": "next"}]}):
+            with self.assertRaisesRegex(LockError, "new: could not confirm"):
+                self.app.preflight(["new"], "resume")
 
         def misroute(method, path, body=None):  # A proxy's 404 for a workload that exists.
             if path.endswith("/web"):
                 raise NotFound("proxy")
             return self.request(method, path, body)
-        for failure, message in ((misroute, "web: conflicting"), (LockError("unreadable"), "unreadable")):
+        for failure, message in ((misroute, "web: could not confirm"), (LockError("unreadable"), "unreadable")):
             self.lock.request.side_effect = failure
             with self.assertRaisesRegex(LockError, message):
                 self.app.preflight(self.roles, "resume")
@@ -231,7 +235,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_ready_dependencies_can_run_their_own_image(self):
         self.verify()
-        for items in ([], [location(IMAGE)] * 2):
+        for items in ([], [location(IMAGE, "cache")] * 2, [location(IMAGE, "other")]):
             self.locations["cache"] = items
             with self.assertRaisesRegex(Pending, "cache"):
                 self.verify()
@@ -290,7 +294,7 @@ class ReviewTests(unittest.TestCase):
     @patch("review_workloads.time.sleep")
     def test_partial_replica_timeout(self, sleep):
         status = self.locations["cache"][0]["status"]
-        status["versions"][0]["containers"]["web"]["resources"]["replicasReady"] = 0
+        status["versions"][0]["containers"]["cache"]["resources"]["replicasReady"] = 0
         with self.assertRaisesRegex(LockError, "timed out"):
             self.app.wait("west", {"web": "web"}, self.roles, IMAGE)
         self.assertEqual(sleep.call_count, 11)

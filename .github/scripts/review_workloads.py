@@ -96,10 +96,16 @@ class ReviewWorkloads:
 
     def confirm_absent(self, role):
         # A 404 alone can come from a proxy, and the list is empty when the app itself is gone.
-        app = self.lock.request("GET", self.path.removesuffix("/workload"))
-        listed = [item["name"] for item in self.lock.request("GET", self.path)["items"]]
-        if app.get("name") != self.lock.app or role in listed:
-            raise LockError(f"{role}: conflicting answers about whether it exists.")
+        try:
+            app = self.lock.request("GET", self.path.removesuffix("/workload"))
+            listing = self.lock.request("GET", self.path)
+            complete = isinstance(listing["items"], list) and not any(
+                link["rel"] == "next" for link in listing.get("links", []))
+            if app["name"] == self.lock.app and complete and role not in [item["name"] for item in listing["items"]]:
+                return
+        except (NotFound, KeyError, TypeError):
+            pass
+        raise LockError(f"{role}: could not confirm whether it exists.")
 
     def transition(self, role, row, stop):
         # Write the attribution and suspension together. A later edit, including
@@ -179,6 +185,8 @@ class ReviewWorkloads:
         version = ready_version(matches[0]["status"], row["version"]) if len(matches) == 1 else None
         if not version:
             raise Pending(f"{role}: incomplete or ambiguous regional rollout")
+        if not {c["name"] for c in row["spec"]["containers"]} <= set(version["containers"]):
+            raise Pending(f"{role}: configured container missing from the rollout")
         if role in images:
             container = images[role]
             configured = [c.get("image") for c in row["spec"]["containers"] if c["name"] == container]
