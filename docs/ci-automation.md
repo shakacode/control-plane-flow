@@ -292,6 +292,53 @@ Existing repositories adopt this with
 Review and reapply downstream workflow customizations before committing the
 replacement. The bare update command preserves existing top-level workflows.
 
+### Allow review-app events in public repositories
+
+Since December 2, 2026, GitHub
+[blocks `pull_request_target` by default](https://blog.github.com/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/)
+in public repositories. Two generated workflows use that event: `cpflow-delete-review-app.yml`, which deletes a review app
+when its pull request closes, and `cpflow-review-app-help.yml`, which posts the command help when a pull request opens.
+Until a policy allows the event, their runs end in `startup_failure`, and closed pull requests keep their review apps
+until you delete them or the stale-app cleanup does. Private and internal repositories are not affected.
+
+A repository admin can allow the event for those two files only. Save this as `policy.json`:
+
+```json
+{
+  "name": "Allow cpflow review-app lifecycle events",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [
+        ".github/workflows/cpflow-delete-review-app.yml",
+        ".github/workflows/cpflow-review-app-help.yml"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {
+        "allowed_events": ["pull_request_target", "issue_comment", "workflow_dispatch"]
+      }
+    }
+  ]
+}
+```
+
+Then create the policy:
+
+```bash
+gh api -X POST repos/OWNER/REPO/actions/policies --input policy.json
+```
+
+The list must name every event those workflows use, because the rule is an allowlist. You can also create the policy in
+**Settings → Actions → Policies**; see
+[GitHub's instructions](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution). To check it,
+open and close a test pull request. GitHub cannot rerun the runs that failed earlier, so delete any leftover review app
+with a `+review-app-delete` comment or by running the delete workflow manually.
+
 ### Recover a missing or stale production release record
 
 A successful production deployment and its GitHub release are separate jobs.
@@ -693,6 +740,9 @@ The generated review-app workflow targets the staging/review Control Plane org i
 `controlplane.yml`, or overridden by `CPLN_ORG_STAGING`, and uses the token from `CPLN_TOKEN_STAGING`. A fully separate
 review-app org or token requires workflow/configuration customization; otherwise, keep review apps and staging in the
 generated staging/review org and make that token disposable and unable to access production resources.
+
+**Public repositories must allow the PR-open and PR-close events.** GitHub blocks `pull_request_target` there by default;
+see [Allow review-app events in public repositories](#allow-review-app-events-in-public-repositories).
 
 The PR-close teardown workflow runs trusted base-branch workflow code with repository secret access so it can delete fork
 PR review apps. The generated `cpflow-delete-control-plane-app` composite action script refuses to call `cpflow delete`
