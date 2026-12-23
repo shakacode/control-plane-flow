@@ -864,7 +864,7 @@ jobs:
           cpln_cli_version: ${{ vars.CPLN_CLI_VERSION }}
           cpflow_version: ${{ vars.CPFLOW_VERSION }}
           control_plane_flow_ref: ${{ job.workflow_ref }}
-          working_directory: app
+          working_directory: .cpflow
 
       - name: Detect release phase support
         if: steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true'
