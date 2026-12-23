@@ -22,7 +22,7 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 ### Changed
 
 - **Updated the Ruby installer in the shared setup action.** Deployment and review-app workflows now use `ruby/setup-ruby` v1.349.0. [PR 566](https://github.com/shakacode/control-plane-flow/pull/566) by [Justin Gordon](https://github.com/justin808). Fixes [issue 528](https://github.com/shakacode/control-plane-flow/issues/528).
-- **The docs explain how to restore deletion of review apps when a pull request closes in public repositories.** GitHub has blocked `pull_request_target` there by default since December 2, 2026, so the generated delete and help workflows fail to start until a repository policy allows them. See [Allow review-app events in public repositories](docs/ci-automation.md#allow-review-app-events-in-public-repositories). [PR RELEASE_PR](https://github.com/shakacode/control-plane-flow/pull/RELEASE_PR) by [Justin Gordon](https://github.com/justin808).
+- **The docs explain how to restore deletion of review apps when a pull request closes in public repositories.** GitHub has blocked `pull_request_target` there by default since December 2, 2026, so the generated delete and help workflows fail to start until a repository policy allows them. See [Allow review-app events in public repositories](docs/ci-automation.md#allow-review-app-events-in-public-repositories). [PR 575](https://github.com/shakacode/control-plane-flow/pull/575) by [Justin Gordon](https://github.com/justin808).
 
 ### Fixed
 
