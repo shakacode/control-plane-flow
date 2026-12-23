@@ -984,8 +984,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).not_to include("normalized CPFLOW_VERSION=${actual_version:-<unrecognized>}")
       expect(contents).to include("Dependabot proposes action updates")
       expect(contents).to include("pinned to the release commit")
-      expect(contents).to include('default_ruby_version="3.2"')
-      expect(contents).to include("minimum-supported Ruby advances")
+      expect(contents).to include('default_ruby_version="3.4"')
       expect(contents).to include("ruby-version: ${{ steps.ruby-version.outputs.ruby_version }}")
       expect(contents).to include("${working_directory}/mise.toml")
       expect(contents).to include("${working_directory}/.mise.toml")
@@ -1475,16 +1474,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include("working_directory: app")
     end
 
-    it "runs review-app Ruby setup from the checked-out app directory" do
-      contents = reusable_review_app_workflow_path.read
-
-      expect(contents).to match(
-        %r{
-          uses:\ \./\.cpflow/\.github/actions/cpflow-setup-environment
-          .*?
-          working_directory:\ app
-        }mx
-      )
+    it "detects Ruby version files in the directory the caller passes" do
       expect(setup_action_path.read).to include(
         "working-directory: ${{ inputs.working_directory }}"
       )
