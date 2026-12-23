@@ -46,6 +46,7 @@ class ReviewTests(unittest.TestCase):
         self.locations = {"web": [location(IMAGE)], "cache": [location("cache:stable")]}
         self.image_details = {"name": "preview-42:8_abc1234", "digest": DIGEST}
         self.writes = []
+        self.app_exists = True
 
     def cli(self, args, **kwargs):
         _, _, operation, role, *flags = args
@@ -61,6 +62,12 @@ class ReviewTests(unittest.TestCase):
             if isinstance(self.image_details, Exception):
                 raise self.image_details
             return deepcopy(self.image_details)
+        if path == self.app.path:  # The API lists nothing, without an error, for an absent app.
+            return {"items": [{"name": role} for role in self.rows]}
+        if path == self.app.path.removesuffix("/workload"):
+            if not self.app_exists:
+                raise NotFound("missing")
+            return {"name": "preview-42"}
         role = path.removeprefix(self.app.path + "/")
         if role not in self.rows:
             raise NotFound("missing")
@@ -146,9 +153,19 @@ class ReviewTests(unittest.TestCase):
         for operation in ("check", "stop"):
             with self.assertRaisesRegex(LockError, "new: workload not found"):
                 self.app.preflight([*self.roles, "new"], operation)
-        self.lock.request.side_effect = LockError("unreadable")
-        with self.assertRaisesRegex(LockError, "unreadable"):
+        self.app_exists = False
+        with self.assertRaises(NotFound):
             self.app.preflight(["new"], "resume")
+        self.app_exists = True
+
+        def misroute(method, path, body=None):  # A proxy's 404 for a workload that exists.
+            if path.endswith("/web"):
+                raise NotFound("proxy")
+            return self.request(method, path, body)
+        for failure, message in ((misroute, "web: conflicting"), (LockError("unreadable"), "unreadable")):
+            self.lock.request.side_effect = failure
+            with self.assertRaisesRegex(LockError, message):
+                self.app.preflight(self.roles, "resume")
         self.assertEqual(self.writes, self.roles * 2)
 
     def run_main(self, operation, policy):
@@ -192,11 +209,16 @@ class ReviewTests(unittest.TestCase):
         sleep.side_effect = lambda _: sleep.call_count == 2 and self.rows["cache"].update(status=status)
         self.app.wait(*args)
         self.assertEqual(sleep.call_count, 2)
-        for lost in (LockError("ownership changed"), NotFound("HTTP 404")):
+        for lost in (LockError("ownership changed"), NotFound("HTTP 404"), AttributeError("malformed lock")):
             self.lock.verify.side_effect = lost
-            with self.assertRaisesRegex(LockError, str(lost)):
+            with self.assertRaisesRegex(type(lost), str(lost)):
                 self.app.wait(*args)
         self.assertEqual(sleep.call_count, 2)
+
+    def test_incomplete_status_names_the_workload(self):
+        del self.rows["cache"]["status"]
+        with self.assertRaisesRegex(Pending, "cache: incomplete"):
+            self.verify()
 
     def test_cli_must_confirm_latest_for_every_role(self):
         self.rows["cache"]["status"]["readyLatest"] = False

@@ -94,6 +94,13 @@ class ReviewWorkloads:
         stamp(row)
         return row
 
+    def confirm_absent(self, role):
+        # A 404 alone can come from a proxy, and the list is empty when the app itself is gone.
+        app = self.lock.request("GET", self.path.removesuffix("/workload"))
+        listed = [item["name"] for item in self.lock.request("GET", self.path)["items"]]
+        if app.get("name") != self.lock.app or role in listed:
+            raise LockError(f"{role}: conflicting answers about whether it exists.")
+
     def transition(self, role, row, stop):
         # Write the attribution and suspension together. A later edit, including
         # a resume followed by a manual stop, invalidates this generation.
@@ -120,6 +127,7 @@ class ReviewWorkloads:
             except NotFound:
                 if operation != "resume":
                     raise
+                self.confirm_absent(role)
                 print(f"{role}: absent, nothing to resume", flush=True)
                 continue
             if operation == "stop":
@@ -157,34 +165,40 @@ class ReviewWorkloads:
             cache["value"] = f"{image}@{digest}"
         return cache["value"]
 
+    def verify_role(self, role, location, images, image, digest_cache):
+        row = self.cli("get", role)
+        if row.get("name") != role:
+            raise LockError(f"{role}: unexpected workload identity.")
+        stamp(row)
+        if suspended(row):
+            raise LockError(f"{role}: suspended during deployment.")
+        if row["status"].get("ready") is not True or row["status"].get("readyLatest") is not True:
+            raise Pending(f"{role}: workload not ready")
+        items = self.cli("get-deployments", role)["items"]
+        matches = [item for item in items if item["name"] == location]
+        version = ready_version(matches[0]["status"], row["version"]) if len(matches) == 1 else None
+        if not version:
+            raise Pending(f"{role}: incomplete or ambiguous regional rollout")
+        if role in images:
+            container = images[role]
+            configured = [c.get("image") for c in row["spec"]["containers"] if c["name"] == container]
+            running = version["containers"].get(container, {})
+            running_image = running.get("image")
+            allowed = {image}
+            if any(isinstance(ref, str) and ref.startswith(image + "@") for ref in (*configured, running_image)):
+                allowed.add(self.digest_image(image, digest_cache))
+            if (len(configured) != 1 or configured[0] not in allowed
+                    or running_image not in allowed or running.get("ready") is not True):
+                raise Pending(f"{role}: stale image or unhealthy container")
+
     def verify(self, location, images, roles, image):
         self.lock.verify()
         digest_cache = {}
         for role in roles:
-            row = self.cli("get", role)
-            if row.get("name") != role:
-                raise LockError(f"{role}: unexpected workload identity.")
-            stamp(row)
-            if suspended(row):
-                raise LockError(f"{role}: suspended during deployment.")
-            if row["status"].get("ready") is not True or row["status"].get("readyLatest") is not True:
-                raise Pending(f"{role}: workload not ready")
-            items = self.cli("get-deployments", role)["items"]
-            matches = [item for item in items if item["name"] == location]
-            version = ready_version(matches[0]["status"], row["version"]) if len(matches) == 1 else None
-            if not version:
-                raise Pending(f"{role}: incomplete or ambiguous regional rollout")
-            if role in images:
-                container = images[role]
-                configured = [c.get("image") for c in row["spec"]["containers"] if c["name"] == container]
-                running = version["containers"].get(container, {})
-                running_image = running.get("image")
-                allowed = {image}
-                if any(isinstance(ref, str) and ref.startswith(image + "@") for ref in (*configured, running_image)):
-                    allowed.add(self.digest_image(image, digest_cache))
-                if (len(configured) != 1 or configured[0] not in allowed
-                        or running_image not in allowed or running.get("ready") is not True):
-                    raise Pending(f"{role}: stale image or unhealthy container")
+            try:
+                self.verify_role(role, location, images, image, digest_cache)
+            except (KeyError, TypeError, AttributeError):
+                raise Pending(f"{role}: incomplete workload status") from None
         self.lock.verify()
 
     def wait(self, location, images, roles, image):
@@ -195,8 +209,6 @@ class ReviewWorkloads:
                 return
             except (Pending, Transient) as error:
                 print(error, file=sys.stderr, flush=True)
-            except (KeyError, TypeError, AttributeError):
-                print("Incomplete workload status", file=sys.stderr, flush=True)
             if attempt < 11:
                 time.sleep(10)
         raise LockError("Regional readiness timed out.")

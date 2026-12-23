@@ -955,7 +955,9 @@ under each app's lock and inspects the configured app and additional workloads.
 A running workload receives the reserved `cpflow/age-stop` tag in the same patch
 as its suspension. The tag records the workload ID and next version. Cleanup
 verifies the response and leaves pre-existing stops alone. A missing configured
-workload blocks the entire app, including writes to the remaining roles.
+workload blocks the entire app, including writes to the remaining roles. After
+you add a workload to the configuration, each sweep reports a failure for older
+apps that lack it and leaves them running; redeploy or delete those apps.
 Cleanup checks configuration before locking. If the age lookup fails, or the
 stop helper fails before its first write, it releases the verified lock. Once a
 write may have started, a failure retains the lock. The sweep continues with the next app
@@ -988,8 +990,8 @@ with:
 The job validates the policy before it takes the lock or creates an app.
 On an existing app the job checks every listed workload before it resumes any.
 Only an exact ID and version match permits a resume. An unknown state, manual
-stop or changed version blocks deployment. A workload the API reports as absent
-has nothing to resume, so a pull request can add one through its template; it
+stop or changed version blocks deployment. A workload confirmed absent from an
+existing app has nothing to resume, so a pull request can add one through its template; it
 must exist before the deploy step. Both cleanup and
 deployment reject regional suspension overrides in `spec.localOptions`.
 The job repeats that resume step just before template refresh. Before deployment,

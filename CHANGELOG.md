@@ -14,7 +14,7 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ### Added
 
-- Review apps can opt into locked age cleanup, automatic recovery of recorded stops and regional workload checks before deployment success. See [review workload checks](docs/ci-automation.md#recorded-review-app-stops).
+- Review apps can opt into locked age cleanup, automatic recovery of recorded stops and regional workload checks before deployment success. See [review workload checks](docs/ci-automation.md#recorded-review-app-stops). [PR 563](https://github.com/shakacode/control-plane-flow/pull/563) by [Justin Gordon](https://github.com/justin808).
 
 ## [6.3.0] - 2026-12-17
 

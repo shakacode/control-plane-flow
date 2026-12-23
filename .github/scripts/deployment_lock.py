@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -63,7 +64,7 @@ class DeploymentLock:
             kind = (NotFound if error.code == 404
                     else Transient if error.code == 429 or error.code >= 500 else LockError)
             raise kind(f"Lock {method} returned HTTP {error.code}; lock may be held or inaccessible.") from None
-        except (OSError, ValueError):
+        except (OSError, ValueError, HTTPException):
             raise Transient(f"Lock {method} did not complete reliably; retain any existing lock.") from None
 
     def acquire(self):

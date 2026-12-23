@@ -1,5 +1,6 @@
 """Offline deployment-lock behavior; no Control Plane credentials or resources."""
 
+from http.client import IncompleteRead
 import importlib.util
 import io
 import json
@@ -183,7 +184,8 @@ class TransportTests(unittest.TestCase):
         errors = {code: urllib.error.HTTPError("https://api.cpln.io", code, "", {}, io.BytesIO())
                   for code in (403, 404, 429, 502)}
         expected = [(errors[403], MODULE.LockError), (errors[404], MODULE.NotFound), (errors[429], MODULE.Transient),
-                    (errors[502], MODULE.Transient), (urllib.error.URLError("reset"), MODULE.Transient)]
+                    (errors[502], MODULE.Transient), (urllib.error.URLError("reset"), MODULE.Transient),
+                    (IncompleteRead(b"{"), MODULE.Transient)]
         with patch.dict("os.environ", {"CPLN_TOKEN": "token"}), \
                 patch.object(MODULE.urllib.request, "build_opener") as build:
             for error, kind in expected:
