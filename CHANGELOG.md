@@ -12,9 +12,22 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+## [6.4.0] - 2026-12-23
+
 ### Added
 
-- Review apps can opt into locked age cleanup, automatic recovery of recorded stops and regional workload checks before deployment success. See [review workload checks](docs/ci-automation.md#recorded-review-app-stops). [PR 563](https://github.com/shakacode/control-plane-flow/pull/563) by [Justin Gordon](https://github.com/justin808).
+- **Review apps can opt into automatic recovery after age-based cleanup stops them.** Cleanup can record the workloads it stops, and a later deploy can resume those recorded stops, refuse to restart workloads that were stopped by hand, and check that the new version is running before it reports success. This is off by default and works only for supported always-on workloads that you list. Read [recorded review app stops](https://github.com/shakacode/control-plane-flow/blob/main/docs/ci-automation.md#recorded-review-app-stops) for its requirements and limits before you turn it on. [PR 563](https://github.com/shakacode/control-plane-flow/pull/563) by [Justin Gordon](https://github.com/justin808).
+- **`cpflow deploy-image` accepts `--image APP:TAG`.** It deploys that image instead of the latest one. With `--run-release-phase`, the release script runs in that image too. The command stops before changing anything if the image is missing or belongs to another app. [PR 567](https://github.com/shakacode/control-plane-flow/pull/567) by [Justin Gordon](https://github.com/justin808).
+
+### Changed
+
+- **Updated the Ruby installer in the shared setup action.** Deployment and review-app workflows now use `ruby/setup-ruby` v1.349.0. [PR 566](https://github.com/shakacode/control-plane-flow/pull/566) by [Justin Gordon](https://github.com/justin808). Fixes [issue 528](https://github.com/shakacode/control-plane-flow/issues/528).
+- **The docs explain how to restore deletion of review apps when a pull request closes in public repositories.** GitHub has blocked `pull_request_target` there by default since December 2, 2026, so the generated delete and help workflows fail to start until a repository policy allows them. See [Allow review-app events in public repositories](https://github.com/shakacode/control-plane-flow/blob/main/docs/ci-automation.md#allow-review-app-events-in-public-repositories). [PR 575](https://github.com/shakacode/control-plane-flow/pull/575) by [Justin Gordon](https://github.com/justin808).
+
+### Fixed
+
+- **Production promotion deploys the approved image.** It used to deploy whichever production image was latest, so a push during a promotion could ship an unapproved one. After the deploy, promotion now reads the image back from each app workload. A wrong image or a deleted workload fails the promotion and attempts a rollback; a workload that cannot be read gives a warning in the run summary. With a post-deploy hook, promotion still fails and attempts a rollback if it cannot read the primary workload. Apps using the generated promotion workflow must refresh it with `cpflow update-github-actions --workflows cpflow-promote-staging-to-production.yml`. [PR 567](https://github.com/shakacode/control-plane-flow/pull/567) by [Justin Gordon](https://github.com/justin808). Fixes [issue 526](https://github.com/shakacode/control-plane-flow/issues/526).
+- **Review apps deploy and delete when the app uses a new Ruby patch release.** The review-app workflows no longer install the app's Ruby on the runner, so they don't fail at "Setup environment" when the pinned installer doesn't know that version yet. The app's own Ruby is still used inside its image. [PR 564](https://github.com/shakacode/control-plane-flow/pull/564) by [Justin Gordon](https://github.com/justin808). Fixes [issue 550](https://github.com/shakacode/control-plane-flow/issues/550).
 
 ## [6.3.0] - 2026-12-17
 
@@ -559,7 +572,8 @@ Deprecated `cpl` gem. New gem is `cpflow`.
 
 First release.
 
-[Unreleased]: https://github.com/shakacode/control-plane-flow/compare/v6.3.0...HEAD
+[Unreleased]: https://github.com/shakacode/control-plane-flow/compare/v6.4.0...HEAD
+[6.4.0]: https://github.com/shakacode/control-plane-flow/compare/v6.3.0...v6.4.0
 [6.3.0]: https://github.com/shakacode/control-plane-flow/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/shakacode/control-plane-flow/compare/v6.1.0...v6.2.0
 [6.1.0]: https://github.com/shakacode/control-plane-flow/compare/v6.0.1...v6.1.0
