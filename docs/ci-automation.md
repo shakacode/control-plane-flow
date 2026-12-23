@@ -251,8 +251,8 @@ Promotion then deploys that copied production image by name with
 newer image pushed to the production app in the meantime is not deployed. After
 the health check, promotion reads the image set on each app workload. If one is
 set to a different app image, promotion fails and attempts rollback; otherwise
-the run summary reports that image. Readiness is checked only on the primary
-workload.
+the run summary reports that image. The health check covers only the primary
+workload; with `deploy_order`, the deploy also waits for each group to be ready.
 
 When you start production promotion, the **preview-promotion** job finishes
 before GitHub requests approval for the protected production Environment. Open

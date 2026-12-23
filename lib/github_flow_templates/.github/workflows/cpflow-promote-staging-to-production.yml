@@ -855,23 +855,25 @@ jobs:
         run: |
           set -euo pipefail
 
-          # A failure here rolls production back, so retry reads that fail transiently.
+          # A failure here rolls production back, so retry failed or incomplete reads as long as
+          # the health check does, and keep their output out of the result.
           read_workload() {
-            local attempt
-            for attempt in 1 2 3; do
-              if cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json; then
+            local attempt workload
+            for attempt in $(seq 1 "${HEALTH_CHECK_RETRIES}"); do
+              if workload="$(cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)" &&
+                jq -e '.spec.containers | arrays' <<< "${workload}" >/dev/null; then
+                printf '%s\n' "${workload}"
                 return 0
               fi
-              [[ "${attempt}" -eq 3 ]] || sleep 5
+              [[ "${attempt}" -eq "${HEALTH_CHECK_RETRIES}" ]] || sleep "${HEALTH_CHECK_INTERVAL}"
             done
             echo "::error::Could not read production workload '$1' to verify its image." >&2
             return 1
           }
 
           deployed_image=""
-          while IFS= read -r workload_name; do
-            [[ -n "${workload_name}" ]] || continue
-
+          IFS=, read -ra workload_names <<< "${WORKLOAD_NAMES}"
+          for workload_name in "${workload_names[@]}"; do
             workload_json="$(read_workload "${workload_name}")"
             # Match cpflow deploy-image, which updates the first container running an app image.
             live_image="$(
@@ -891,7 +893,7 @@ jobs:
               exit 1
             fi
             deployed_image="${live_image}"
-          done < <(tr ',' '\n' <<< "${WORKLOAD_NAMES}")
+          done
 
           echo "image=${deployed_image}" >> "$GITHUB_OUTPUT"
 
@@ -1109,7 +1111,7 @@ jobs:
             if [[ "${JOB_STATUS}" == "success" && "${HEALTHY}" == "true" ]]; then
               echo "✅ Status: deployment successful"
               if [[ -n "${DEPLOYED_IMAGE}" ]]; then
-                echo "Deployed image: \`${DEPLOYED_IMAGE}\` (set on every app workload; readiness checked on the primary)"
+                echo "Deployed image: \`${DEPLOYED_IMAGE}\` (set on every workload that runs an app image; health checked on the primary)"
               else
                 echo "Deployed image: none; no production workload uses an image of this app"
               fi

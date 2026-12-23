@@ -1381,8 +1381,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         context "when verifying the deployed production images" do
           let(:verify) { steps.find { |step| step["id"] == "verify-deployed-images" } }
 
-          # Each workload's containers are served by a fake cpln; `read_failures` makes the first reads fail.
-          def verify_images(workloads, read_failures: 0) # rubocop:disable Metrics/MethodLength
+          # Each workload's containers are served by a fake cpln; the first `bad_reads` print `bad_read` instead.
+          def verify_images(workloads, bad_reads: 0, bad_read: "echo '{'; exit 1") # rubocop:disable Metrics/MethodLength
             Dir.mktmpdir do |directory|
               workloads.each do |name, images|
                 spec = { spec: { containers: images.map { |image| { image: image } } } }
@@ -1391,7 +1391,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               File.write(File.join(directory, "cpln"), <<~BASH, perm: 0o755)
                 #!/bin/bash
                 echo x >> "#{directory}/calls"
-                [[ "$(wc -l < "#{directory}/calls")" -gt #{read_failures} ]] || exit 1
+                if [[ "$(wc -l < "#{directory}/calls")" -le #{bad_reads} ]]; then #{bad_read}; exit; fi
                 [[ "${*:4}" == "--gvc app --org production -o json" ]] || exit 1
                 cat "#{directory}/$3.json"
               BASH
@@ -1400,7 +1400,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               env = {
                 "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
                 "GITHUB_OUTPUT" => output, "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
-                "WORKLOAD_NAMES" => workloads.keys.join(","), "PRODUCTION_IMAGE" => "app:2"
+                "WORKLOAD_NAMES" => workloads.keys.join(","), "PRODUCTION_IMAGE" => "app:2",
+                "HEALTH_CHECK_RETRIES" => "3", "HEALTH_CHECK_INTERVAL" => "15"
               }
               stdout, stderr, result = Open3.capture3(env, "bash", "-c", verify.fetch("run"))
               [stdout + stderr, result, File.exist?(output) ? File.read(output) : ""]
@@ -1436,14 +1437,17 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             expect(output).to be_empty
           end
 
-          it "retries failed reads and fails when they persist" do
-            workloads = { "rails" => ["/org/production/image/app:2"] }
-            log, result, = verify_images(workloads, read_failures: 2)
-            expect(result).to be_success, log
+          { "failed" => "echo '{'; exit 1", "empty" => "true" }.each do |kind, bad_read|
+            it "retries #{kind} reads and fails when they persist" do
+              workloads = { "rails" => ["/org/production/image/app:2"] }
+              log, result, output = verify_images(workloads, bad_reads: 2, bad_read: bad_read)
+              expect(result).to be_success, log
+              expect(output).to eq("image=app:2\n")
 
-            log, result, = verify_images(workloads, read_failures: 3)
-            expect(result).not_to be_success
-            expect(log).to include("Could not read production workload 'rails'")
+              log, result, = verify_images(workloads, bad_reads: 3, bad_read: bad_read)
+              expect(result).not_to be_success
+              expect(log).to include("Could not read production workload 'rails'")
+            end
           end
         end
 
