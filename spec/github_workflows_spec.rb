@@ -1396,46 +1396,57 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
         context "when verifying the deployed production images" do
           let(:verify) { steps.find { |step| step["id"] == "verify-deployed-images" } }
+          let(:promoted) { ["/org/production/image/app:2"] }
 
-          # Each workload's containers are served by a fake cpln; `bad_read` replaces its first `bad_reads` reads.
-          def verify_images(workloads, bad_reads: 0, bad_read: "echo '{'; exit 1") # rubocop:disable Metrics/MethodLength
+          # `live` holds each workload's images after the deploy. `reads` holds commands that replace a workload's
+          # first reads. Every workload ran an app image before the deploy, except those in `other`.
+          def verify_images(live, reads: {}, other: []) # rubocop:disable Metrics/MethodLength
             Dir.mktmpdir do |directory|
-              workloads.each do |name, images|
+              live.each do |name, images|
                 spec = { spec: { containers: images.map { |image| { image: image } } } }
                 File.write(File.join(directory, "#{name}.json"), JSON.generate(spec))
+                Array(reads[name]).each_with_index do |command, index|
+                  File.write(File.join(directory, "#{name}.#{index + 1}"), command)
+                end
               end
               File.write(File.join(directory, "cpln"), <<~BASH, perm: 0o755)
                 #!/bin/bash
                 echo x >> "#{directory}/$3.calls"
-                if [[ "$(wc -l < "#{directory}/$3.calls")" -le #{bad_reads} ]]; then #{bad_read}; exit; fi
+                replacement="#{directory}/$3.$(($(wc -l < "#{directory}/$3.calls")))"
+                if [[ -f "$replacement" ]]; then source "$replacement"; exit; fi
                 [[ "${*:4}" == "--gvc app --org production -o json" ]] || exit 1
                 cat "#{directory}/$3.json"
               BASH
               File.write(File.join(directory, "sleep"), "#!/bin/bash\n", perm: 0o755)
+              captured = live.keys.to_h do |name|
+                image = other.include?(name) ? "redis:7" : "/org/production/image/app:1"
+                [name, { containers: [{ name: name, image: image }] }]
+              end
               output = File.join(directory, "output")
               env = {
                 "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
                 "GITHUB_OUTPUT" => output, "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
-                "WORKLOAD_NAMES" => workloads.keys.join(","), "PRODUCTION_IMAGE" => "app:2"
+                "ROLLBACK_STATE" => JSON.generate(captured), "PRODUCTION_IMAGE" => "app:2"
               }
               stdout, stderr, result = Open3.capture3(env, "bash", "-c", verify.fetch("run"))
               [stdout + stderr, result, File.exist?(output) ? File.read(output) : ""]
             end
           end
 
-          it "reports the live image, including its digest, and skips workloads without an app image" do
+          it "reports the live image, including its digest, and skips workloads that never ran an app image" do
             live = "app:2@sha256:#{'a' * 64}"
             log, result, output = verify_images(
-              { "rails" => ["redis:7", "/org/production/image/#{live}"], "redis" => ["/org/production/image/app-2:9"] }
+              { "rails" => ["redis:7", "/org/production/image/#{live}"], "redis" => ["redis:7"] },
+              other: ["redis"], reads: { "redis" => ["exit 1"] * 3 }
             )
 
             expect(result).to be_success, log
-            expect(output).to eq("image=#{live}\n")
+            expect(output).to eq("image=#{live}\nunverified=\n")
           end
 
-          it "fails when any workload runs a different app image" do
+          it "fails when a workload runs a different app image, even if another cannot be read" do
             log, result, output = verify_images(
-              { "rails" => ["/org/production/image/app:2"], "worker" => ["/org/production/image/app:3"] }
+              { "rails" => promoted, "worker" => ["/org/production/image/app:3"] }, reads: { "rails" => ["exit 1"] * 3 }
             )
 
             expect(result).not_to be_success
@@ -1453,19 +1464,70 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           end
 
           {
-            "failed" => "echo '{'; exit 1", "empty" => "true",
-            "incomplete" => %q(echo '{"spec":{"containers":[{"name":"worker"}]}}'),
-            "blank image" => %q(echo '{"spec":{"containers":[{"name":"worker","image":""}]}}')
-          }.each do |kind, bad_read|
-            it "retries #{kind} reads up to a limit shared by all workloads" do
-              workloads = %w[rails worker].to_h { |name| [name, ["/org/production/image/app:2"]] }
-              log, result, output = verify_images(workloads, bad_reads: 10, bad_read: bad_read)
-              expect(result).to be_success, log
-              expect(output).to eq("image=app:2\n")
+            "was deleted" => [%q(echo '[{"message":"not found","status":404}]' >&2; exit 1), []],
+            "lost its containers" => [nil, []], "switched to another repository" => [nil, ["other:2"]]
+          }.each do |change, (read, images)|
+            it "fails when a workload that ran the app image #{change}" do
+              log, result, output = verify_images(
+                { "rails" => promoted, "worker" => images }, reads: { "worker" => read }
+              )
 
-              log, result, = verify_images(workloads, bad_reads: 11, bad_read: bad_read)
               expect(result).not_to be_success
-              expect(log).to include("::error::Could not read production workload 'worker'")
+              expect(log).to include("'worker' is set to 'none' instead of the promoted image 'app:2'")
+              expect(output).to be_empty
+            end
+          end
+
+          {
+            "fail" => %q(echo '{"spec":{"containers":[{"image":"app:3"}]}}'; echo '[{"status":503}]' >&2; exit 1),
+            "return nothing" => "true", "return no workload" => "echo '{}'"
+          }.each do |kind, bad_read|
+            it "retries reads that #{kind}, then warns without failing" do
+              live = { "rails" => promoted, "worker" => promoted }
+              log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 2 })
+              expect(result).to be_success, log
+              expect(output).to eq("image=app:2\nunverified=\n")
+
+              log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 3 })
+              expect(result).to be_success, log
+              expect(log).to include("::warning::Could not read production workload 'worker'")
+              expect(output).to eq("image=app:2\nunverified=worker\n")
+            end
+          end
+
+          it "succeeds without reporting an image when no workload can be read" do
+            log, result, output = verify_images(
+              { "rails" => promoted, "worker" => promoted },
+              reads: { "rails" => ["exit 1"] * 3, "worker" => ["exit 1"] * 3 }
+            )
+
+            expect(result).to be_success, log
+            expect(output).to eq("image=\nunverified=rails, worker\n")
+          end
+        end
+
+        {
+          ["app:2", ""] => ["Deployed image: `app:2` (confirmed on every workload"],
+          ["app:2", "worker"] => ["Image not verified on: worker.", "`app:2` (not confirmed on every workload"],
+          ["", "rails, worker"] => ["Image not verified on: rails, worker."],
+          ["", ""] => ["Deployed image: none"]
+        }.each do |(image, unverified), expected|
+          it "summarizes image #{image.inspect} with unverified workloads #{unverified.inspect}" do
+            summary = steps.find { |step| step["name"] == "Promotion summary" }
+            Dir.mktmpdir do |directory|
+              summary_path = File.join(directory, "summary.md")
+              env = {
+                "GITHUB_STEP_SUMMARY" => summary_path, "HEALTHY" => "true", "PREVIOUS_IMAGE" => "app:1",
+                "PREVIOUS_VERSION" => "1", "DEPLOYED_IMAGE" => image, "UNVERIFIED_WORKLOADS" => unverified,
+                "JOB_STATUS" => "success"
+              }
+              _stdout, stderr, result = Open3.capture3(env, "bash", "-c", summary.fetch("run"))
+
+              expect(result).to be_success, stderr
+              contents = File.read(summary_path)
+              expect(contents).to include("deployment successful", *expected)
+              expect(contents.include?("not verified")).to eq(!unverified.empty?)
+              expect(contents.include?("Deployed image:")).to eq(!image.empty? || unverified.empty?)
             end
           end
         end
@@ -1477,7 +1539,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               summary_path = File.join(directory, "summary.md")
               env = {
                 "GITHUB_STEP_SUMMARY" => summary_path, "HEALTHY" => "true", "PREVIOUS_IMAGE" => "previous:1",
-                "PREVIOUS_VERSION" => "1", "DEPLOYED_IMAGE" => "live:2", "JOB_STATUS" => status
+                "PREVIOUS_VERSION" => "1", "DEPLOYED_IMAGE" => "live:2", "UNVERIFIED_WORKLOADS" => "",
+                "JOB_STATUS" => status
               }
               _stdout, stderr, result = Open3.capture3(env, "bash", "-c", summary.fetch("run"))
 
@@ -1491,7 +1554,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               end
               expect(summary.fetch("env")).to include(
                 "JOB_STATUS" => "${{ job.status }}",
-                "DEPLOYED_IMAGE" => "${{ steps.verify-deployed-images.outputs.image }}"
+                "DEPLOYED_IMAGE" => "${{ steps.verify-deployed-images.outputs.image }}",
+                "UNVERIFIED_WORKLOADS" => "${{ steps.verify-deployed-images.outputs.unverified }}"
               )
             end
           end

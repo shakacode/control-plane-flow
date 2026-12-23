@@ -826,48 +826,59 @@ jobs:
 
       - name: Verify deployed production images
         id: verify-deployed-images
-        # A step that times out fails the job, so rollback still runs; a job that times out skips it.
-        timeout-minutes: 10
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
-          WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
+          ROLLBACK_STATE: ${{ steps.capture-current.outputs.rollback_state }}
           PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
         shell: bash
         run: |
           set -euo pipefail
 
-          # A failure here rolls production back, so retry failed or incomplete reads. All workloads
-          # share the retries, so slow reads cannot use up the job time that rollback needs.
-          retries_left=20
+          # A failure here rolls production back. A wrong image must do that, but a workload that
+          # cannot be read only gets a warning: the deploy and health check have already passed.
+          read_error="$(mktemp)"
+          trap 'rm -f "${read_error}"' EXIT
+
+          # Sets workload_json, with no containers when the workload no longer exists.
           read_workload() {
-            until workload_json="$(cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)" &&
-              jq -e '.spec.containers | arrays | length > 0 and all(.[]; .image | type == "string" and . != "")' <<< "${workload_json}" >/dev/null; do
-              if [[ "${retries_left}" -eq 0 ]]; then
-                echo "::error::Could not read production workload '$1' to verify its image."
-                return 1
+            local attempt
+            for attempt in 1 2 3; do
+              if workload_json="$(timeout 20 cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json 2>"${read_error}")"; then
+                if jq -e '.spec.containers | arrays' <<< "${workload_json}" >/dev/null; then
+                  return 0
+                fi
+              elif jq -es 'length == 1 and .[0][0].status == 404' "${read_error}" >/dev/null 2>&1; then
+                workload_json='{"spec":{"containers":[]}}'
+                return 0
               fi
-              echo "::warning::Could not read production workload '$1'; retrying in 15s (${retries_left} retries left)."
-              retries_left=$((retries_left - 1))
-              sleep 15
+              cat "${read_error}" >&2
+              [[ "${attempt}" -eq 3 ]] || sleep 5
             done
+            return 1
           }
 
-          deployed_image=""
-          IFS=, read -ra workload_names <<< "${WORKLOAD_NAMES}"
-          for workload_name in "${workload_names[@]}"; do
-            read_workload "${workload_name}"
-            # Match cpflow deploy-image, which updates the first container running an app image.
-            live_image="$(
-              jq -r --arg prefix "/org/${CPLN_ORG_PRODUCTION}/image/" --arg app "${PRODUCTION_APP_NAME}" \
-                '[.spec.containers[].image // empty | ltrimstr($prefix) |
-                  select(startswith($app + ":") or startswith($app + "@"))][0] // empty' <<< "${workload_json}"
-            )"
-            [[ -n "${live_image}" ]] || continue
+          # Like cpflow deploy-image, use the first container running an image of this app.
+          app_image='[.containers[].image // empty | ltrimstr($prefix) |
+            select(startswith($app + ":") or startswith($app + "@"))][0] // empty'
+          app_image_args=(--arg prefix "/org/${CPLN_ORG_PRODUCTION}/image/" --arg app "${PRODUCTION_APP_NAME}")
 
+          # The deploy updated the workloads that ran an image of this app beforehand.
+          workload_names="$(jq -r "${app_image_args[@]}" "to_entries[] | select(.value | ${app_image}) | .key" <<< "${ROLLBACK_STATE}")"
+
+          deployed_image=""
+          unverified=""
+          for workload_name in ${workload_names}; do
+            if ! read_workload "${workload_name}"; then
+              echo "::warning::Could not read production workload '${workload_name}', so its image is not verified."
+              unverified="${unverified:+${unverified}, }${workload_name}"
+              continue
+            fi
+
+            live_image="$(jq -r "${app_image_args[@]}" ".spec | ${app_image}" <<< "${workload_json}")"
             if [[ "${live_image%%@*}" != "${PRODUCTION_IMAGE}" ]]; then
-              echo "::error::Production workload '${workload_name}' is set to '${live_image}' instead of the promoted image '${PRODUCTION_IMAGE}'."
+              echo "::error::Production workload '${workload_name}' is set to '${live_image:-none}' instead of the promoted image '${PRODUCTION_IMAGE}'."
               exit 1
             fi
             # One deploy sets the same reference everywhere, so a different digest is another image.
@@ -878,7 +889,10 @@ jobs:
             deployed_image="${live_image}"
           done
 
-          echo "image=${deployed_image}" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=${deployed_image}"
+            echo "unverified=${unverified}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Verify promoted image on the primary workload
         id: verify-post-deploy-image
@@ -1083,6 +1097,7 @@ jobs:
           PREVIOUS_IMAGE: ${{ steps.capture-current.outputs.current_image }}
           PREVIOUS_VERSION: ${{ steps.capture-current.outputs.current_version }}
           DEPLOYED_IMAGE: ${{ steps.verify-deployed-images.outputs.image }}
+          UNVERIFIED_WORKLOADS: ${{ steps.verify-deployed-images.outputs.unverified }}
         shell: bash
         run: |
           {
@@ -1090,9 +1105,12 @@ jobs:
             echo
             if [[ "${JOB_STATUS}" == "success" && "${HEALTHY}" == "true" ]]; then
               echo "✅ Status: deployment successful"
+              if [[ -n "${UNVERIFIED_WORKLOADS}" ]]; then
+                echo "⚠️ Image not verified on: ${UNVERIFIED_WORKLOADS}. Control Plane could not be read, so check these workloads."
+              fi
               if [[ -n "${DEPLOYED_IMAGE}" ]]; then
-                echo "Deployed image: \`${DEPLOYED_IMAGE}\` (set on every workload that runs an app image; health checked on the primary)"
-              else
+                echo "Deployed image: \`${DEPLOYED_IMAGE}\` (${UNVERIFIED_WORKLOADS:+not }confirmed on every workload that ran an app image; health checked on the primary)"
+              elif [[ -z "${UNVERIFIED_WORKLOADS}" ]]; then
                 echo "Deployed image: none; no production workload uses an image of this app"
               fi
             else

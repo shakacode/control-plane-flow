@@ -249,10 +249,14 @@ onto the GitHub Actions runner.
 Promotion then deploys that copied production image by name with
 `cpflow deploy-image --image`, and runs the release script in the same image. A
 newer image pushed to the production app in the meantime is not deployed. After
-the health check, promotion reads the image set on each app workload. If one is
-set to a different app image, or still cannot be read after about five minutes
-of retries, promotion fails and attempts rollback. Otherwise the run summary
-reports that image. The health check covers only the primary
+the health check, promotion reads the image of each workload that ran an app
+image before the deploy. If one now has a different image, or the workload or
+its app container is gone, promotion fails and attempts rollback. If Control
+Plane cannot be read after three tries, promotion still succeeds, and the run
+summary warns that the image is not verified on that workload. The summary
+reports the image that was read. An app with a post-deploy hook still fails and
+attempts rollback if its primary workload cannot be read, because the hook must
+not run against an unconfirmed image. The health check covers only the primary
 workload; with `deploy_order`, the deploy also waits for each group to be ready.
 
 When you start production promotion, the **preview-promotion** job finishes
