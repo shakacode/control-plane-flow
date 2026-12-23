@@ -989,6 +989,10 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include("ruby-version: ${{ steps.ruby-version.outputs.ruby_version }}")
       expect(contents).to include("${working_directory}/mise.toml")
       expect(contents).to include("${working_directory}/.mise.toml")
+      expect(contents).to include("working-directory: ${{ inputs.working_directory }}")
+      expect(contents).to include(
+        'grep -Eq "^[[:space:]]*ruby[[:space:]]*(\(|file:|[\'\"])" "${working_directory}/Gemfile"'
+      )
       expect(contents).to include('grep -Eq "^[[:space:]]*ruby[[:space:]]+" "${working_directory}/.tool-versions"')
       expect(contents).to include('npm_global_prefix="${HOME}/.npm-global"')
       expect(contents).to include('echo "${npm_global_prefix}/bin" >> "$GITHUB_PATH"')
@@ -1473,15 +1477,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include("rm -rf app/.git")
       expect(contents).to include("working-directory: app")
       expect(contents).to include("working_directory: app")
-    end
-
-    it "detects Ruby version files in the directory the caller passes" do
-      expect(setup_action_path.read).to include(
-        "working-directory: ${{ inputs.working_directory }}"
-      )
-      expect(setup_action_path.read).to include(
-        'grep -Eq "^[[:space:]]*ruby[[:space:]]*(\(|file:|[\'\"])" "${working_directory}/Gemfile"'
-      )
     end
 
     it "passes GitHub event metadata through shell env vars instead of inline expressions" do
