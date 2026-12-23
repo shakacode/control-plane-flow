@@ -202,6 +202,25 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
     end
   end
 
+  describe "cpflow Ruby setup" do
+    let(:setup_action) { "./.cpflow/.github/actions/cpflow-setup-environment" }
+
+    it "never installs the app's Ruby on the runner", :aggregate_failures do
+      paths = Dir[File.expand_path("../.github/workflows/cpflow-*.yml", __dir__)] +
+              Dir[File.expand_path("../lib/github_flow_templates/.github/workflows/*.yml", __dir__)]
+      callers = paths.flat_map do |path|
+        jobs = YAML.safe_load_file(path, aliases: true).fetch("jobs")
+        steps = jobs.values.flat_map { |job| Array(job["steps"]) }
+        steps.select { |step| step["uses"] == setup_action }.map { |step| [path, step.fetch("with")] }
+      end
+
+      expect(callers.map { |path, _with| File.basename(path) }).to include(
+        "cpflow-deploy-review-app.yml", "cpflow-delete-review-app.yml"
+      )
+      callers.each { |path, with| expect(with["working_directory"]).to eq(".cpflow"), path }
+    end
+  end
+
   describe "Deploy Review App workflow" do
     let(:workflow) do
       YAML.safe_load_file(
@@ -281,9 +300,6 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         )
       )
 
-      expect(step_named("Setup environment").fetch("with")).to include(
-        "working_directory" => "app"
-      )
       expect(step_named("Delete review app").fetch("with")).to include(
         "working_directory" => "app"
       )

@@ -10,7 +10,7 @@ describe "Review app deployment reporting" do # rubocop:disable RSpec/DescribeCl
   end
   let(:steps) { workflow.fetch("jobs").fetch("deploy").fetch("steps") }
 
-  it "uses a runner with binaries for application Ruby versions" do
+  it "pins a runner image with prebuilt Ruby binaries" do
     expect(workflow.dig("jobs", "deploy", "runs-on")).to eq("ubuntu-24.04")
     %w[cpflow-delete-review-app.yml cpflow-cleanup-stale-review-apps.yml].each do |filename|
       lifecycle = YAML.safe_load_file(Cpflow.root_path.join(".github/workflows", filename), aliases: true)
