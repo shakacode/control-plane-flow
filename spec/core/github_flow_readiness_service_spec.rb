@@ -374,6 +374,51 @@ describe GithubFlowReadinessService do
     )
   end
 
+  # Issue #515: minimal containers and cron jobs run without a UTF-8 locale.
+  context "when project files contain non-ASCII characters and the process has no UTF-8 locale" do
+    around do |example|
+      with_external_encoding(Encoding::US_ASCII) { example.run }
+    end
+
+    before do
+      allow(service).to receive(:fetch_rubygems_versions).with("rails").and_return(["8.0.2.1"])
+      allow(service).to receive(:fetch_rubygems_versions).with("react_on_rails").and_return(["16.4.0"])
+      allow(service).to receive(:fetch_npm_versions).with("react-on-rails").and_return(["16.4.0"])
+    end
+
+    it "parses a package.json containing non-ASCII characters" do
+      package_json = JSON.pretty_generate({ name: "demo-app", description: "Café ✓", dependencies: npm_dependencies })
+      File.write(playground.join("package.json"), package_json, encoding: "UTF-8")
+
+      expect(service.results.map(&:message)).to include(
+        "Checked 1 exact-pinned direct npm package; all appear available on npm."
+      )
+    end
+
+    it "still flags a path gem whose directory name contains non-ASCII characters" do
+      File.write(playground.join("Gemfile.lock"), <<~LOCKFILE, encoding: "UTF-8")
+        PATH
+          remote: vendor/café
+          specs:
+            local-gem (1.0.0)
+
+        GEM
+          remote: https://rubygems.org/
+          specs:
+            rails (8.0.2.1)
+
+        DEPENDENCIES
+          local-gem!
+          rails (= 8.0.2.1)
+
+        BUNDLED WITH
+           #{bundler_version}
+      LOCKFILE
+
+      expect(service.results.map(&:message).join("\n")).to include("git/path or non-public gem sources")
+    end
+  end
+
   it "warns when package.json cannot be parsed" do
     File.write(playground.join("package.json"), "{invalid json\n")
     allow(service).to receive(:fetch_rubygems_versions).with("rails").and_return(["8.0.2.1"])

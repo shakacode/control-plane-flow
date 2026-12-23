@@ -94,7 +94,7 @@ module Command
     end
 
     def append_dockerignore_entries
-      contents = File.read(".dockerignore")
+      contents = File.read(".dockerignore", encoding: "UTF-8")
       existing_lines = contents.lines(chomp: true)
       additions = dockerignore_additions(existing_lines)
       return if additions.empty?
@@ -106,7 +106,7 @@ module Command
     end
 
     def dockerignore_additions(existing_lines)
-      entries = File.readlines(File.join(self.class.source_root, "generator_templates", ".dockerignore"), chomp: true)
+      entries = dockerignore_template_entries
       sqlite_entries = sqlite_project? ? sqlite_database_ignore_entries : []
       entries += sqlite_entries
       env_entries = [".env*", "!.env.example"]
@@ -116,6 +116,11 @@ module Command
       additions += mandatory_exclusions.reject { |entry| dockerignore_exclusion_effective?(existing_lines, entry) }
       additions += env_entries unless dockerignore_env_exception_preserved?(existing_lines)
       additions
+    end
+
+    def dockerignore_template_entries
+      path = File.join(self.class.source_root, "generator_templates", ".dockerignore")
+      File.readlines(path, chomp: true, encoding: "UTF-8")
     end
 
     def dockerignore_exclusion_effective?(lines, exclusion)
@@ -399,7 +404,7 @@ module Command
     def react_on_rails_auto_load_bundle?
       return false unless File.file?("config/initializers/react_on_rails.rb")
 
-      File.readlines("config/initializers/react_on_rails.rb")
+      File.readlines("config/initializers/react_on_rails.rb", encoding: "UTF-8")
           .reject { |line| line.lstrip.start_with?("#") }
           .any? { |line| line.match?(/config\.auto_load_bundle\s*=\s*true\b/) }
     end

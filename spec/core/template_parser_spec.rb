@@ -64,6 +64,15 @@ describe TemplateParser do
       )
     end
 
+    it "parses a template containing non-ASCII characters without a UTF-8 locale" do
+      File.write(template_file.path, "# Café — rails\n#{File.read(template_file.path)}", encoding: "UTF-8")
+
+      parsed_template = with_external_encoding(Encoding::US_ASCII) { parser.parse([template_file.path]).first }
+
+      expect(parsed_template.dig("spec", "containers", 0, "env", 0, "value"))
+        .to eq("cpln://secret/test-shared-database-secrets.DATABASE_URL")
+    end
+
     it "does not fetch the latest image when templates do not use image placeholders" do
       allow(cp).to receive(:latest_image)
 
