@@ -882,7 +882,12 @@ jobs:
             [[ -n "${live_image}" ]] || continue
 
             if [[ "${live_image%%@*}" != "${PRODUCTION_IMAGE}" ]]; then
-              echo "::error::Production workload '${workload_name}' runs '${live_image}' instead of the promoted image '${PRODUCTION_IMAGE}'."
+              echo "::error::Production workload '${workload_name}' is set to '${live_image}' instead of the promoted image '${PRODUCTION_IMAGE}'."
+              exit 1
+            fi
+            # One deploy sets the same reference everywhere, so a different digest is another image.
+            if [[ -n "${deployed_image}" && "${live_image}" != "${deployed_image}" ]]; then
+              echo "::error::Production workloads are set to different images: '${deployed_image}' and '${live_image}' on '${workload_name}'."
               exit 1
             fi
             deployed_image="${live_image}"
@@ -1104,9 +1109,9 @@ jobs:
             if [[ "${JOB_STATUS}" == "success" && "${HEALTHY}" == "true" ]]; then
               echo "✅ Status: deployment successful"
               if [[ -n "${DEPLOYED_IMAGE}" ]]; then
-                echo "Deployed image: \`${DEPLOYED_IMAGE}\`"
+                echo "Deployed image: \`${DEPLOYED_IMAGE}\` (set on every app workload; readiness checked on the primary)"
               else
-                echo "Deployed image: none; no production workload runs an image of this app"
+                echo "Deployed image: none; no production workload uses an image of this app"
               fi
             else
               echo "❌ Status: deployment failed"

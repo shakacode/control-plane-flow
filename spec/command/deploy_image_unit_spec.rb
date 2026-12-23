@@ -10,7 +10,7 @@ describe Command::DeployImage do
       expect(workload_option[:params]).to include(type: :string, repeatable: true, aliases: ["-w"])
     end
 
-    it "passes repeated --workload flags through Thor as an array" do
+    it "passes --image and repeated --workload flags through Thor" do
       config = instance_double(Config)
       command = instance_double(described_class, call: true)
       captured_options = nil
@@ -21,10 +21,12 @@ describe Command::DeployImage do
       allow(described_class).to receive(:new).with(config).and_return(command)
       allow(Cpflow::Cli).to receive(:show_info_header)
 
-      result = run_cpflow_command("deploy-image", "-a", "test-app", "-w", "frontend", "-w", "worker")
+      result = run_cpflow_command("deploy-image", "-a", "test-app", "-w", "frontend", "-w", "worker",
+                                  "--image", "test-app:5")
 
       expect(result[:status]).to eq(0), result[:stderr]
       expect(captured_options[:workload]).to eq(%w[frontend worker])
+      expect(captured_options[:image]).to eq("test-app:5")
       expect(command).to have_received(:call)
     end
   end

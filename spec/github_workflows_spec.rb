@@ -1423,7 +1423,16 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             )
 
             expect(result).not_to be_success
-            expect(log).to include("Production workload 'worker' runs 'app:3' instead of the promoted image 'app:2'")
+            expect(log).to include("'worker' is set to 'app:3' instead of the promoted image 'app:2'")
+            expect(output).to be_empty
+          end
+
+          it "fails when workloads use the promoted tag with different digests" do
+            digests = %w[a b].map { |digit| "app:2@sha256:#{digit * 64}" }
+            log, result, output = verify_images({ "rails" => [digests.first], "worker" => [digests.last] })
+
+            expect(result).not_to be_success
+            expect(log).to include("Production workloads are set to different images")
             expect(output).to be_empty
           end
 
