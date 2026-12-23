@@ -246,6 +246,13 @@ Docker credentials, which preserves multi-architecture manifests, preserves
 single-platform manifest format when supported, and avoids pulling image layers
 onto the GitHub Actions runner.
 
+Promotion then deploys that copied production image by name with
+`cpflow deploy-image --image`, and runs the release script in the same image. A
+newer image pushed to the production app in the meantime is not deployed. After
+the health check, promotion reads the live image of each app workload. If one
+runs a different app image, promotion fails and attempts rollback; otherwise the
+run summary reports the live image.
+
 When you start production promotion, the **preview-promotion** job finishes
 before GitHub requests approval for the protected production Environment. Open
 the run summary’s **Commits ready for production** section before approving. It

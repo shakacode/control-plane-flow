@@ -781,6 +781,7 @@ jobs:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
           RELEASE_PHASE_FLAG: ${{ steps.release-phase.outputs.flag }}
           POST_DEPLOY_HOOK_PRESENT: ${{ steps.verify-preview.outputs.post_deploy_hook_present == 'true' }}
         shell: bash
@@ -797,13 +798,11 @@ jobs:
           }
           trap record_deployment_state EXIT
 
-          deploy_args=(-a "${PRODUCTION_APP_NAME}")
+          # Name the copied image so an image pushed since the copy is never deployed.
+          deploy_args=(-a "${PRODUCTION_APP_NAME}" --image "${PRODUCTION_IMAGE}")
           if [[ -n "${RELEASE_PHASE_FLAG}" ]]; then
             deploy_args+=("${RELEASE_PHASE_FLAG}")
           fi
-          # `cpflow deploy-image` deploys the latest image for the app. The
-          # workflow-level concurrency group keeps production promotion copy and
-          # deploy steps coupled across workflow runs.
           deploy_args+=(--org "${CPLN_ORG_PRODUCTION}" --verbose)
 
           cpflow deploy-image "${deploy_args[@]}"
@@ -824,6 +823,53 @@ jobs:
           max_retries: ${{ env.HEALTH_CHECK_RETRIES }}
           interval_seconds: ${{ env.HEALTH_CHECK_INTERVAL }}
           accepted_statuses: ${{ env.HEALTH_CHECK_ACCEPTED_STATUSES }}
+
+      - name: Verify deployed production images
+        id: verify-deployed-images
+        env:
+          CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
+          CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
+          PRODUCTION_APP_NAME: ${{ vars.PRODUCTION_APP_NAME }}
+          WORKLOAD_NAMES: ${{ steps.workloads.outputs.names }}
+          PRODUCTION_IMAGE: ${{ steps.copy-image.outputs.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # A failure here rolls production back, so retry reads that fail transiently.
+          read_workload() {
+            local attempt
+            for attempt in 1 2 3; do
+              if cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json; then
+                return 0
+              fi
+              [[ "${attempt}" -eq 3 ]] || sleep 5
+            done
+            echo "::error::Could not read production workload '$1' to verify its image." >&2
+            return 1
+          }
+
+          deployed_image=""
+          while IFS= read -r workload_name; do
+            [[ -n "${workload_name}" ]] || continue
+
+            workload_json="$(read_workload "${workload_name}")"
+            # Match cpflow deploy-image, which updates the first container running an app image.
+            live_image="$(
+              jq -r --arg prefix "/org/${CPLN_ORG_PRODUCTION}/image/" --arg app "${PRODUCTION_APP_NAME}" \
+                '[.spec.containers[].image // empty | ltrimstr($prefix) |
+                  select(startswith($app + ":") or startswith($app + "@"))][0] // empty' <<< "${workload_json}"
+            )"
+            [[ -n "${live_image}" ]] || continue
+
+            if [[ "${live_image%%@*}" != "${PRODUCTION_IMAGE}" ]]; then
+              echo "::error::Production workload '${workload_name}' runs '${live_image}' instead of the promoted image '${PRODUCTION_IMAGE}'."
+              exit 1
+            fi
+            deployed_image="${live_image}"
+          done < <(tr ',' '\n' <<< "${WORKLOAD_NAMES}")
+
+          echo "image=${deployed_image}" >> "$GITHUB_OUTPUT"
 
       - name: Verify promoted image on the primary workload
         id: verify-post-deploy-image
@@ -1027,7 +1073,7 @@ jobs:
           HEALTHY: ${{ steps.health-check.outputs.healthy }}
           PREVIOUS_IMAGE: ${{ steps.capture-current.outputs.current_image }}
           PREVIOUS_VERSION: ${{ steps.capture-current.outputs.current_version }}
-          COPIED_IMAGE: ${{ steps.copy-image.outputs.image }}
+          DEPLOYED_IMAGE: ${{ steps.verify-deployed-images.outputs.image }}
         shell: bash
         run: |
           {
@@ -1035,7 +1081,11 @@ jobs:
             echo
             if [[ "${JOB_STATUS}" == "success" && "${HEALTHY}" == "true" ]]; then
               echo "✅ Status: deployment successful"
-              echo "Deployed image: \`${COPIED_IMAGE}\`"
+              if [[ -n "${DEPLOYED_IMAGE}" ]]; then
+                echo "Deployed image: \`${DEPLOYED_IMAGE}\`"
+              else
+                echo "Deployed image: none; no production workload runs an image of this app"
+              fi
             else
               echo "❌ Status: deployment failed"
             fi

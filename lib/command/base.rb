@@ -791,6 +791,10 @@ module Command
     end
 
     def run_command_in_latest_image(command, title:)
+      run_command_in_image(command, image: "latest", title: title)
+    end
+
+    def run_command_in_image(command, image:, title:)
       # Need to prefix the command with '.controlplane/'
       # if it's a file in the '.controlplane' directory,
       # for backwards compatibility
@@ -800,7 +804,7 @@ module Command
       progress.puts("Running #{title}...\n\n")
 
       begin
-        run_cpflow_command("run", "-a", config.app, "--image", "latest", "--", command)
+        run_cpflow_command("run", "-a", config.app, "--image", image, "--", command)
       rescue SystemExit => e
         progress.puts
 

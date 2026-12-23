@@ -1265,8 +1265,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           expect(steps.find { |step| step["id"] == "verify-production-after-hook" }).to include(
             "if" => "steps.pre-deploy-hook.outcome == 'success'"
           )
-          expect(names[names.index("Wait for deployment health"), 4]).to eq(
-            ["Wait for deployment health", "Verify promoted image on the primary workload",
+          expect(names[names.index("Wait for deployment health"), 5]).to eq(
+            ["Wait for deployment health", "Verify deployed production images",
+             "Verify promoted image on the primary workload",
              "Run post-deploy hook", "Roll back on failure"]
           )
           expect(steps.find { |step| step["name"] == "Roll back on failure" }.fetch("if")).to include(
@@ -1333,8 +1334,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         it "explicitly authenticates production steps after hooks can change the inherited environment" do
           [
             "Verify promotion inputs after pre-deploy hook", "Deploy image to production",
-            "Wait for deployment health", "Verify promoted image on the primary workload",
-            "Roll back on failure", "Wait for rollback readiness"
+            "Wait for deployment health", "Verify deployed production images",
+            "Verify promoted image on the primary workload", "Roll back on failure", "Wait for rollback readiness"
           ].each do |name|
             step = steps.find { |entry| entry["name"] == name }
             expect(step.fetch("env")).to include("CPLN_TOKEN" => "${{ secrets.CPLN_TOKEN_PRODUCTION }}")
@@ -1353,6 +1354,90 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           expect(readiness.fetch("run")).to include('"$ROLLBACK_CPLN" workload get')
         end
 
+        it "deploys the copied image by name instead of the latest image" do
+          deploy = steps.find { |step| step["id"] == "deploy-production" }
+          Dir.mktmpdir do |directory|
+            args_path = File.join(directory, "args")
+            File.write(File.join(directory, "cpflow"), <<~BASH, perm: 0o755)
+              #!/bin/bash
+              printf '%s\n' "$@" > "#{args_path}"
+            BASH
+            env = {
+              "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
+              "GITHUB_OUTPUT" => File.join(directory, "output"),
+              "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
+              "PRODUCTION_IMAGE" => "app:2_abc", "RELEASE_PHASE_FLAG" => "--run-release-phase"
+            }
+            _stdout, stderr, result = Open3.capture3(env, "bash", "-c", deploy.fetch("run"))
+
+            expect(result).to be_success, stderr
+            expect(File.readlines(args_path, chomp: true)).to eq(
+              %w[deploy-image -a app --image app:2_abc --run-release-phase --org production --verbose]
+            )
+            expect(deploy.dig("env", "PRODUCTION_IMAGE")).to eq("${{ steps.copy-image.outputs.image }}")
+          end
+        end
+
+        context "when verifying the deployed production images" do
+          let(:verify) { steps.find { |step| step["id"] == "verify-deployed-images" } }
+
+          # Each workload's containers are served by a fake cpln; `read_failures` makes the first reads fail.
+          def verify_images(workloads, read_failures: 0) # rubocop:disable Metrics/MethodLength
+            Dir.mktmpdir do |directory|
+              workloads.each do |name, images|
+                spec = { spec: { containers: images.map { |image| { image: image } } } }
+                File.write(File.join(directory, "#{name}.json"), JSON.generate(spec))
+              end
+              File.write(File.join(directory, "cpln"), <<~BASH, perm: 0o755)
+                #!/bin/bash
+                echo x >> "#{directory}/calls"
+                [[ "$(wc -l < "#{directory}/calls")" -gt #{read_failures} ]] || exit 1
+                [[ "${*:4}" == "--gvc app --org production -o json" ]] || exit 1
+                cat "#{directory}/$3.json"
+              BASH
+              File.write(File.join(directory, "sleep"), "#!/bin/bash\n", perm: 0o755)
+              output = File.join(directory, "output")
+              env = {
+                "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
+                "GITHUB_OUTPUT" => output, "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
+                "WORKLOAD_NAMES" => workloads.keys.join(","), "PRODUCTION_IMAGE" => "app:2"
+              }
+              stdout, stderr, result = Open3.capture3(env, "bash", "-c", verify.fetch("run"))
+              [stdout + stderr, result, File.exist?(output) ? File.read(output) : ""]
+            end
+          end
+
+          it "reports the live image, including its digest, and skips workloads without an app image" do
+            live = "app:2@sha256:#{'a' * 64}"
+            log, result, output = verify_images(
+              { "rails" => ["redis:7", "/org/production/image/#{live}"], "redis" => ["/org/production/image/app-2:9"] }
+            )
+
+            expect(result).to be_success, log
+            expect(output).to eq("image=#{live}\n")
+          end
+
+          it "fails when any workload runs a different app image" do
+            log, result, output = verify_images(
+              { "rails" => ["/org/production/image/app:2"], "worker" => ["/org/production/image/app:3"] }
+            )
+
+            expect(result).not_to be_success
+            expect(log).to include("Production workload 'worker' runs 'app:3' instead of the promoted image 'app:2'")
+            expect(output).to be_empty
+          end
+
+          it "retries failed reads and fails when they persist" do
+            workloads = { "rails" => ["/org/production/image/app:2"] }
+            log, result, = verify_images(workloads, read_failures: 2)
+            expect(result).to be_success, log
+
+            log, result, = verify_images(workloads, read_failures: 3)
+            expect(result).not_to be_success
+            expect(log).to include("Could not read production workload 'rails'")
+          end
+        end
+
         { "success" => "deployment successful", "failure" => "deployment failed" }.each do |status, message|
           it "reports #{message} after the health check when the job status is #{status}" do
             summary = steps.find { |step| step["name"] == "Promotion summary" }
@@ -1360,7 +1445,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               summary_path = File.join(directory, "summary.md")
               env = {
                 "GITHUB_STEP_SUMMARY" => summary_path, "HEALTHY" => "true", "PREVIOUS_IMAGE" => "previous:1",
-                "PREVIOUS_VERSION" => "1", "COPIED_IMAGE" => "copied:2", "JOB_STATUS" => status
+                "PREVIOUS_VERSION" => "1", "DEPLOYED_IMAGE" => "live:2", "JOB_STATUS" => status
               }
               _stdout, stderr, result = Open3.capture3(env, "bash", "-c", summary.fetch("run"))
 
@@ -1368,12 +1453,13 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               contents = File.read(summary_path)
               expect(contents).to include(message)
               if status == "success"
-                expect(contents).to include("Deployed image: `copied:2`")
+                expect(contents).to include("Deployed image: `live:2`")
               else
                 expect(contents).not_to include("Deployed image:")
               end
               expect(summary.fetch("env")).to include(
-                "JOB_STATUS" => "${{ job.status }}", "COPIED_IMAGE" => "${{ steps.copy-image.outputs.image }}"
+                "JOB_STATUS" => "${{ job.status }}",
+                "DEPLOYED_IMAGE" => "${{ steps.verify-deployed-images.outputs.image }}"
               )
             end
           end
