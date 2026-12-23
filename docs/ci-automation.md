@@ -945,7 +945,7 @@ pinned ref, with no copies of the actions. Production promotion is expanded
 into the caller repository so it can own `environment: production`; it pins the
 same source in its own `.cpflow` checkout.
 
-- `cpflow-setup-environment`: installs Ruby, the Control Plane CLI, and `cpflow`, then logs into the target org. Every cpflow workflow runs `cpflow` on the action's default Ruby (currently 3.4), not the app's Ruby. The app's Ruby is used only inside its Docker image. A custom workflow that calls this action directly can choose another version with the `ruby_version` input. By default it builds `cpflow` from the checked-out upstream `control-plane-flow` ref; set the `CPFLOW_VERSION` repository variable only when you want to force a published RubyGems release.
+- `cpflow-setup-environment`: installs Ruby, the Control Plane CLI, and `cpflow`, then logs into the target org. Every cpflow workflow runs `cpflow` on the action's default Ruby (currently 3.2), not the app's Ruby. The app's Ruby is used only inside its Docker image. A custom workflow that calls this action directly can choose another version with the `ruby_version` input. By default it builds `cpflow` from the checked-out upstream `control-plane-flow` ref; set the `CPFLOW_VERSION` repository variable only when you want to force a published RubyGems release.
 - `cpflow-build-docker-image`: builds and pushes the app image with the desired commit SHA
 - `cpflow-delete-control-plane-app`: safely deletes temporary apps and refuses to touch names outside the configured review-app prefix
 

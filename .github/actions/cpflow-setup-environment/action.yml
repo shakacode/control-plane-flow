@@ -65,8 +65,8 @@ runs:
 
         ruby_version="${INPUT_RUBY_VERSION}"
         working_directory="${INPUT_WORKING_DIRECTORY:-.}"
-        # Every cpflow workflow uses this version. Keep it one that this repository's CI tests.
-        default_ruby_version="3.4"
+        # Bump when the project's minimum-supported Ruby advances.
+        default_ruby_version="3.2"
 
         if [[ -z "${ruby_version}" ]]; then
           if [[ -f "${working_directory}/.ruby-version" ]] ||

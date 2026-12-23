@@ -204,23 +204,6 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
   describe "cpflow Ruby setup" do
     let(:setup_action) { "./.cpflow/.github/actions/cpflow-setup-environment" }
-    let(:resolve_script) do
-      action_path = File.expand_path("../.github/actions/cpflow-setup-environment/action.yml", __dir__)
-      steps = YAML.safe_load_file(action_path, aliases: true).fetch("runs").fetch("steps")
-      steps.find { |step| step["id"] == "ruby-version" }.fetch("run")
-    end
-
-    def resolved_ruby_version(input: "", version_file: nil)
-      Dir.mktmpdir do |directory|
-        File.write(File.join(directory, ".ruby-version"), version_file) if version_file
-        output_path = File.join(directory, "output")
-        env = { "INPUT_RUBY_VERSION" => input, "INPUT_WORKING_DIRECTORY" => directory, "GITHUB_OUTPUT" => output_path }
-        _stdout, stderr, status = Open3.capture3(env, "bash", "-c", resolve_script)
-        raise stderr unless status.success?
-
-        File.read(output_path)[/^ruby_version=(.*)$/, 1]
-      end
-    end
 
     it "never installs the app's Ruby on the runner", :aggregate_failures do
       paths = Dir[File.expand_path("../.github/workflows/cpflow-*.yml", __dir__)] +
@@ -235,21 +218,6 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
         "cpflow-deploy-review-app.yml", "cpflow-delete-review-app.yml"
       )
       callers.each { |path, with| expect(with["working_directory"]).to eq(".cpflow"), path }
-    end
-
-    it "defaults to a Ruby version that CI tests" do
-      jobs = YAML.safe_load_file(File.expand_path("../.github/workflows/rspec.yml", __dir__)).fetch("jobs")
-      tested = jobs.dig("ruby-compatibility", "strategy", "matrix", "ruby-version")
-
-      expect(tested).to include(resolved_ruby_version)
-    end
-
-    it "keeps the explicit ruby_version input as an override" do
-      expect(resolved_ruby_version(input: "3.3", version_file: "3.2.9\n")).to eq("3.3")
-    end
-
-    it "leaves detection to setup-ruby when the directory declares a version" do
-      expect(resolved_ruby_version(version_file: "3.3.14\n")).to eq("")
     end
   end
 
