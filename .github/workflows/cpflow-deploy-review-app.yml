@@ -10,6 +10,11 @@ on:
         required: false
         type: boolean
         default: false
+      review_app_rollout:
+        description: Optional JSON workload policy. Enables locking, recorded age-stop recovery and regional rollout checks.
+        required: false
+        type: string
+        default: ""
       docker_build_extra_args:
         description: Optional newline-delimited extra docker build tokens, appended to the repository variable.
         required: false
@@ -869,9 +874,16 @@ jobs:
           app_name: ${{ steps.review-config.outputs.app_name }}
           working_directory: app
 
+      - name: Validate review workload policy
+        if: inputs.review_app_rollout != '' && steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true'
+        uses: ./.cpflow/.github/actions/cpflow-review-workloads
+        with:
+          operation: validate
+          policy: ${{ inputs.review_app_rollout }}
+
       - name: Acquire shared deployment lock
         id: deploy-lock
-        if: inputs.deployment_lock && steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true'
+        if: (inputs.deployment_lock || inputs.review_app_rollout != '') && steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true'
         shell: bash
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_STAGING }}
@@ -932,6 +944,13 @@ jobs:
             echo "Create it with +review-app-deploy as the PR comment body."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Resume recorded age stops
+        if: inputs.review_app_rollout != '' && steps.check-app.outputs.exists == 'true'
+        uses: ./.cpflow/.github/actions/cpflow-review-workloads
+        with:
+          operation: resume
+          token: ${{ secrets.CPLN_TOKEN_STAGING }}
+          policy: ${{ inputs.review_app_rollout }}
 
       - name: Update PR comment with build status
         if: steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true' && (steps.check-app.outputs.exists == 'true' || steps.intent.outputs.event != 'pull_request')
@@ -1000,6 +1019,16 @@ jobs:
           set -euo pipefail
           cpflow setup-app -a "${APP_NAME}" --org "${CPLN_ORG}"
 
+      # Refresh restarts suspended workloads, so refuse a manual stop made since the first resume.
+      # Unlike check, resume allows a workload that this refresh will create.
+      - name: Check suspensions before template refresh
+        if: inputs.review_app_rollout != '' && steps.check-app.outputs.exists == 'true'
+        uses: ./.cpflow/.github/actions/cpflow-review-workloads
+        with:
+          operation: resume
+          token: ${{ secrets.CPLN_TOKEN_STAGING }}
+          policy: ${{ inputs.review_app_rollout }}
+
       - name: Refresh existing review app templates
         env:
           BUILT_IMAGE: ${{ steps.built-image.outputs.image }}
@@ -1064,6 +1093,14 @@ jobs:
               body
             });
 
+      - name: Check suspensions before deploy
+        if: inputs.review_app_rollout != '' && (steps.check-app.outputs.exists == 'true' || steps.setup-review-app.outcome == 'success')
+        uses: ./.cpflow/.github/actions/cpflow-review-workloads
+        with:
+          operation: check
+          token: ${{ secrets.CPLN_TOKEN_STAGING }}
+          policy: ${{ inputs.review_app_rollout }}
+
       - name: Deploy to Control Plane
         if: steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true' && (steps.check-app.outputs.exists == 'true' || steps.setup-review-app.outcome == 'success')
         working-directory: app
@@ -1095,6 +1132,15 @@ jobs:
           interval_seconds: ${{ vars.REVIEW_APP_HEALTH_CHECK_INTERVAL || '15' }}
           accepted_statuses: ${{ vars.REVIEW_APP_HEALTH_CHECK_ACCEPTED_STATUSES || '200 301 302' }}
           curl_max_time: ${{ vars.REVIEW_APP_HEALTH_CHECK_CURL_MAX_TIME || '10' }}
+
+      - name: Verify regional review workload rollout
+        if: inputs.review_app_rollout != '' && steps.health-check.outcome == 'success'
+        uses: ./.cpflow/.github/actions/cpflow-review-workloads
+        with:
+          operation: verify
+          token: ${{ secrets.CPLN_TOKEN_STAGING }}
+          policy: ${{ inputs.review_app_rollout }}
+          image: ${{ steps.built-image.outputs.image }}
 
       - name: Retrieve app URL
         if: steps.config.outputs.ready == 'true' && steps.source.outputs.allowed == 'true' && (steps.check-app.outputs.exists == 'true' || steps.setup-review-app.outcome == 'success') && steps.health-check.outcome == 'success'

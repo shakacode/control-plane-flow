@@ -948,6 +948,92 @@ cleanup need their own coordination when they can overlap an external deploy.
 Validate token permissions and contention in an approved disposable environment
 before enabling this option in a consumer.
 
+### Recorded review app stops
+
+Use this option only for numbered review apps such as `preview-42`. Pin the same
+revision in every runner. First coordinate **all** workload writers, including
+manual changes and deletion, with the shared lock above. The API does not
+document a conditional workload PATCH. A writer outside the lock can race the
+last read. Leave recovery disabled if you cannot serialize these operations or
+if untrusted writers can set workload tags.
+
+For the reusable cleanup workflow, pass `record_stops: true` under `with`. This
+changes the sweep from deletion to suspension. For a CLI sweep, set `CPLN_TOKEN`
+and use Python 3 and the default Control Plane API.
+
+```sh
+cpflow cleanup-stale-apps -a preview --mode=stop --record-stops --yes
+```
+
+The prefix needs `match_if_app_name_starts_with: true`. Cleanup rechecks age
+under each app's lock and inspects the configured app and additional workloads.
+A running workload receives the reserved `cpflow/age-stop` tag in the same patch
+as its suspension. The tag records the workload ID and next version. Cleanup
+verifies the response and leaves pre-existing stops alone. A missing configured
+workload blocks the entire app, including writes to the remaining roles. After
+you add a workload to the configuration, each sweep reports a failure for older
+apps that lack it and leaves them running. Delete those apps, or update the
+pull request branch with the workload's template and its `controlplane.yml`
+entries, including `setup_app_templates`, and then redeploy. If the rollout
+policy lists the workload, a redeploy without them fails before the deploy step
+and retains the lock.
+Cleanup checks configuration before locking. If the age lookup fails, or the
+stop helper fails before its first write, it releases the verified lock. Once a
+write may have started, a failure retains the lock. The sweep continues with the next app
+and reports failures at the end. Match the owner printed in the cleanup log
+against the retained lock before following the recovery procedure above.
+A deployment that refuses to resume also retains its lock. Keep the tag out of
+templates. Use `cpflow ps:stop` under the lock to mark a stop intentional, even
+when the workload is already suspended. `ps:stop` and `ps:start` replace the tag
+only when it is a cleanup record for that workload, and keep any other value.
+Repeating an unchanged flag in the console might leave the recorded version intact.
+
+For the reusable deploy workflow, supply a JSON string as the
+`review_app_rollout` input. It enables the shared lock. Map each workload that
+runs the built image to its container name, including the primary workload.
+List every other workload in `app_workloads` and `additional_workloads` as a
+dependency. Cleanup stops all of them, but deployment inspects only the ones in
+this policy. For a workload you leave out, a manual stop does not block
+deployment, and a template refresh restarts it if it has a template. Without a
+refresh it stays suspended until you start it. Rollout verification
+currently supports only always-on workloads with a positive desired replica
+count; exclude scale-to-zero and cron workloads, and leave this option disabled
+if any required workload cannot maintain a positive desired replica count. For
+example, use this policy with `PRIMARY_WORKLOAD=web`.
+
+```yaml
+with:
+  review_app_rollout: >-
+    {"location":"aws-us-east-2","images":{"web":"web","worker":"worker"},"dependencies":["cache"]}
+```
+
+The job validates the policy before it takes the lock or creates an app.
+On an existing app the job checks every listed workload before it resumes any.
+Only an exact ID and version match permits a resume. An unknown state, manual
+stop or changed version blocks deployment. A workload confirmed absent from an
+existing app has nothing to resume, so a pull request can add one through its template; it
+must exist before the deploy step. Both cleanup and
+deployment reject regional suspension overrides in `spec.localOptions`.
+The job repeats that resume step just before template refresh. Before deployment,
+including after a fresh setup, it rejects any suspension. After the existing endpoint check, the job uses
+the Control Plane CLI to verify a single current regional rollout,
+fully ready replicas, drained older versions and configured and running images.
+The check tries up to twelve times with a five-minute outer timeout. Brief API
+failures and incomplete status use up a try; a lost lock ends the check at once.
+On failure inspect the named workload and follow the retained-lock procedure.
+A partial update requires inspection before retrying.
+
+Other providers can use `.github/scripts/review_workloads.py` alongside
+`deployment_lock.py` from the same revision. Pass the same `--org`, `--app`,
+`--owner` and `--receipt` as acquisition, plus `--policy` with the JSON above
+and `--primary web`. Run `validate` before acquiring the lock. Run `resume` only on an
+existing app, before building and again before template writes, `check` before
+deployment writes, then `verify --image "$image"`
+with the exact pushed name, such as `preview-42:12_abc1234`. Bound each invocation
+with a job timeout. Keep the lock through your own endpoint check and release
+only after success. Verify contention, stop attribution and the regional
+response in a disposable environment before enabling automatic recovery.
+
 ## Upstream Workflows And Actions
 
 Most generated workflows are intentionally small wrappers. The deployment
