@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,14 @@ import urllib.request
 
 class LockError(Exception):
     pass
+
+
+class NotFound(LockError):
+    """The API confirmed that the resource is absent."""
+
+
+class Transient(LockError):
+    """The API gave no usable answer; a later read may succeed."""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -47,14 +56,16 @@ class DeploymentLock:
         try:
             opener = urllib.request.build_opener(NoRedirect())
             with opener.open(request, timeout=20) as response:
-                expected = {"POST": 201, "GET": 200, "DELETE": 202}[method]
+                expected = {"POST": 201, "GET": 200, "DELETE": 202, "PATCH": 200}[method]
                 if response.status != expected:
                     raise LockError(f"Lock {method} returned HTTP {response.status}; refusing to proceed.")
-                return json.load(response) if method == "GET" else None
+                return json.load(response) if method in ("GET", "PATCH") else None
         except urllib.error.HTTPError as error:
-            raise LockError(f"Lock {method} returned HTTP {error.code}; lock may be held or inaccessible.") from None
-        except (OSError, ValueError):
-            raise LockError(f"Lock {method} did not complete reliably; retain any existing lock.") from None
+            kind = (NotFound if error.code == 404
+                    else Transient if error.code == 429 or error.code >= 500 else LockError)
+            raise kind(f"Lock {method} returned HTTP {error.code}; lock may be held or inaccessible.") from None
+        except (OSError, ValueError, HTTPException):
+            raise Transient(f"Lock {method} did not complete reliably; retain any existing lock.") from None
 
     def acquire(self):
         if self.receipt.exists():
@@ -78,7 +89,7 @@ class DeploymentLock:
             json.dump(receipt, handle)
         print("Acquired deployment lock for " + self.app, flush=True)
 
-    def release(self):
+    def verify(self):
         receipt = json.loads(self.receipt.read_text())
         if not isinstance(receipt.get("id"), str) or not receipt["id"]:
             raise LockError("Receipt has no verified resource identity; refusing to release.")
@@ -90,6 +101,9 @@ class DeploymentLock:
                 or current.get("tags", {}).get("cpflow/app") != self.app
                 or current.get("tags", {}).get("cpflow/deploy-owner") != self.owner):
             raise LockError("Deployment lock ownership changed; refusing to release.")
+
+    def release(self):
+        self.verify()
         self.request("DELETE", self.path)
         self.receipt.unlink()
         print("Released deployment lock for " + self.app, flush=True)
