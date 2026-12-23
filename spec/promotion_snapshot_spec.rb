@@ -245,6 +245,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       env = {
         "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null", "GITHUB_OUTPUT" => output,
         "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production", "RELEASE_PHASE_FLAG" => "",
+        "PRODUCTION_IMAGE" => "app:2",
         "START_DEPLOYMENT" => "false", "POST_DEPLOY_HOOK_PRESENT" => "true"
       }
       script = promotion_step("deploy-production").fetch("run")
