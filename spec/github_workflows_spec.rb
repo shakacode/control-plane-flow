@@ -1463,14 +1463,20 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             expect(output).to be_empty
           end
 
-          {
-            "was deleted" => [%q(echo '[{"message":"not found","status":404}]' >&2; exit 1), ["app:2"]],
-            "lost its containers" => [nil, []], "switched to another repository" => [nil, ["other:2"]]
-          }.each do |change, (read, images)|
+          it "fails when any workload was deleted" do
+            not_found = %q(echo '[{"message":"not found","status":404}]' >&2; exit 1)
+            log, result, output = verify_images(
+              { "rails" => promoted, "redis" => ["redis:7"] }, other: ["redis"], reads: { "redis" => not_found }
+            )
+
+            expect(result).not_to be_success
+            expect(log).to include("::error::Production workload 'redis' no longer exists.")
+            expect(output).to be_empty
+          end
+
+          { "lost its containers" => [], "switched to another repository" => ["other:2"] }.each do |change, images|
             it "fails when a workload that ran the app image #{change}" do
-              log, result, output = verify_images(
-                { "rails" => promoted, "worker" => images }, reads: { "worker" => read }
-              )
+              log, result, output = verify_images({ "rails" => promoted, "worker" => images })
 
               expect(result).not_to be_success
               expect(log).to include("'worker' is set to 'none' instead of the promoted image 'app:2'")
@@ -1479,9 +1485,10 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           end
 
           {
-            "fail" => %q(echo '{"spec":{"containers":[{"image":"app:3"}]}}'; echo '[{"status":503}]' >&2; exit 1),
+            "fail" => %q(echo '{"spec":{"containers":[{"image":"app:3"}]}}'; echo '[{"private":1}]' >&2; exit 1),
             "return nothing" => "true", "return no containers" => "echo '{}'",
             "return a container without an image" => %q(echo '{"spec":{"containers":[{"name":"worker"}]}}'),
+            "return a blank image" => %q(echo '{"spec":{"containers":[{"name":"worker","image":""}]}}'),
             "return a malformed image" => %q(echo '{"spec":{"containers":[{"image":42}]}}')
           }.each do |kind, bad_read|
             it "retries reads that #{kind}, then warns without failing" do
@@ -1493,6 +1500,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 5 })
               expect(result).to be_success, log
               expect(log).to include("::warning::Could not read production workload 'worker'")
+              expect(log).not_to include("private")
               expect(output).to eq("image=app:2\nunverified=worker\n")
             end
           end

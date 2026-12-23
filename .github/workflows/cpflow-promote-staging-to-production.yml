@@ -844,7 +844,7 @@ jobs:
           # All workloads share the retries, so an outage cannot use up the job time.
           retries_left=4
 
-          # Sets workload_json, with no containers when the workload no longer exists.
+          # Sets workload_json. Fails the step when the workload no longer exists.
           read_workload() {
             while true; do
               if workload_json="$(timeout -k 5 20 cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json 2>"${read_error}")"; then
@@ -852,10 +852,9 @@ jobs:
                   return 0
                 fi
               elif jq -es 'length == 1 and .[0][0].status == 404' "${read_error}" >/dev/null 2>&1; then
-                workload_json='{"spec":{"containers":[]}}'
-                return 0
+                echo "::error::Production workload '$1' no longer exists."
+                exit 1
               fi
-              cat "${read_error}" >&2
               [[ "${retries_left}" -gt 0 ]] || return 1
               retries_left=$((retries_left - 1))
               sleep 5
@@ -864,24 +863,26 @@ jobs:
 
           # Like cpflow deploy-image, use the first container running an image of this app.
           app_image() {
-            jq -r --arg prefix "/org/${CPLN_ORG_PRODUCTION}/image/" --arg app "${PRODUCTION_APP_NAME}" --arg workload "${workload_name}" \
-              "$1"' | [.containers[].image // empty | ltrimstr($prefix) |
+            jq -r --arg prefix "/org/${CPLN_ORG_PRODUCTION}/image/" --arg app "${PRODUCTION_APP_NAME}" --arg key "$1" \
+              '.[$key] | [.containers[].image // empty | ltrimstr($prefix) |
                 select(startswith($app + ":") or startswith($app + "@"))][0] // empty'
           }
 
           deployed_image=""
           unverified=""
-          for workload_name in $(jq -r 'keys[]' <<< "${ROLLBACK_STATE}"); do
+          workload_names="$(jq -er 'keys[]' <<< "${ROLLBACK_STATE}")"
+          for workload_name in ${workload_names}; do
             if ! read_workload "${workload_name}"; then
               echo "::warning::Could not read production workload '${workload_name}', so its image is not verified."
               unverified="${unverified:+${unverified}, }${workload_name}"
               continue
             fi
 
-            live_image="$(app_image '.spec' <<< "${workload_json}")"
-            # Skip a workload that did not run an image of this app before the deploy either.
-            if [[ -z "${live_image}" && -z "$(app_image '.[$workload]' <<< "${ROLLBACK_STATE}")" ]]; then
-              continue
+            live_image="$(app_image spec <<< "${workload_json}")"
+            if [[ -z "${live_image}" ]]; then
+              # Skip a workload that did not run an image of this app before the deploy either.
+              previous_image="$(app_image "${workload_name}" <<< "${ROLLBACK_STATE}")"
+              [[ -n "${previous_image}" ]] || continue
             fi
 
             if [[ "${live_image%%@*}" != "${PRODUCTION_IMAGE}" ]]; then
