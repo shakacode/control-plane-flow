@@ -1436,8 +1436,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           it "reports the live image, including its digest, and skips workloads that never ran an app image" do
             live = "app:2@sha256:#{'a' * 64}"
             log, result, output = verify_images(
-              { "rails" => ["redis:7", "/org/production/image/#{live}"], "redis" => ["redis:7"] },
-              other: ["redis"], reads: { "redis" => ["exit 1"] * 3 }
+              { "rails" => ["redis:7", "/org/production/image/#{live}"], "redis" => ["redis:7"] }, other: ["redis"]
             )
 
             expect(result).to be_success, log
@@ -1446,7 +1445,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
           it "fails when a workload runs a different app image, even if another cannot be read" do
             log, result, output = verify_images(
-              { "rails" => promoted, "worker" => ["/org/production/image/app:3"] }, reads: { "rails" => ["exit 1"] * 3 }
+              { "rails" => promoted, "worker" => ["/org/production/image/app:3"] },
+              reads: { "rails" => ["exit 1"] * 5 }, other: ["worker"]
             )
 
             expect(result).not_to be_success
@@ -1464,7 +1464,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           end
 
           {
-            "was deleted" => [%q(echo '[{"message":"not found","status":404}]' >&2; exit 1), []],
+            "was deleted" => [%q(echo '[{"message":"not found","status":404}]' >&2; exit 1), ["app:2"]],
             "lost its containers" => [nil, []], "switched to another repository" => [nil, ["other:2"]]
           }.each do |change, (read, images)|
             it "fails when a workload that ran the app image #{change}" do
@@ -1480,29 +1480,32 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
           {
             "fail" => %q(echo '{"spec":{"containers":[{"image":"app:3"}]}}'; echo '[{"status":503}]' >&2; exit 1),
-            "return nothing" => "true", "return no workload" => "echo '{}'"
+            "return nothing" => "true", "return no containers" => "echo '{}'",
+            "return a container without an image" => %q(echo '{"spec":{"containers":[{"name":"worker"}]}}'),
+            "return a malformed image" => %q(echo '{"spec":{"containers":[{"image":42}]}}')
           }.each do |kind, bad_read|
             it "retries reads that #{kind}, then warns without failing" do
               live = { "rails" => promoted, "worker" => promoted }
-              log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 2 })
+              log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 4 })
               expect(result).to be_success, log
               expect(output).to eq("image=app:2\nunverified=\n")
 
-              log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 3 })
+              log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 5 })
               expect(result).to be_success, log
               expect(log).to include("::warning::Could not read production workload 'worker'")
               expect(output).to eq("image=app:2\nunverified=worker\n")
             end
           end
 
-          it "succeeds without reporting an image when no workload can be read" do
+          it "shares its retries between workloads and reports no image when none can be read" do
             log, result, output = verify_images(
               { "rails" => promoted, "worker" => promoted },
-              reads: { "rails" => ["exit 1"] * 3, "worker" => ["exit 1"] * 3 }
+              reads: { "rails" => ["exit 1"] * 5, "worker" => ["exit 1"] }
             )
 
             expect(result).to be_success, log
             expect(output).to eq("image=\nunverified=rails, worker\n")
+            expect(verify.fetch("run")).to include("timeout -k 5 20 cpln workload get")
           end
         end
 
