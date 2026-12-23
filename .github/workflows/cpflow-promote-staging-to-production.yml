@@ -826,6 +826,8 @@ jobs:
 
       - name: Verify deployed production images
         id: verify-deployed-images
+        # A step that times out fails the job, so rollback still runs; a job that times out skips it.
+        timeout-minutes: 10
         env:
           CPLN_TOKEN: ${{ secrets.CPLN_TOKEN_PRODUCTION }}
           CPLN_ORG_PRODUCTION: ${{ steps.cpln-orgs.outputs.production }}
@@ -836,26 +838,26 @@ jobs:
         run: |
           set -euo pipefail
 
-          # A failure here rolls production back, so retry failed or incomplete reads as long as
-          # the health check does, and keep their output out of the result.
+          # A failure here rolls production back, so retry failed or incomplete reads. All workloads
+          # share the retries, so slow reads cannot use up the job time that rollback needs.
+          retries_left=20
           read_workload() {
-            local attempt workload
-            for attempt in $(seq 1 "${HEALTH_CHECK_RETRIES}"); do
-              if workload="$(cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)" &&
-                jq -e '.spec.containers | arrays' <<< "${workload}" >/dev/null; then
-                printf '%s\n' "${workload}"
-                return 0
+            until workload_json="$(cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)" &&
+              jq -e '.spec.containers | length > 0 and all(.[]; (.image | type) == "string")' <<< "${workload_json}" >/dev/null; do
+              if [[ "${retries_left}" -eq 0 ]]; then
+                echo "::error::Could not read production workload '$1' to verify its image."
+                return 1
               fi
-              [[ "${attempt}" -eq "${HEALTH_CHECK_RETRIES}" ]] || sleep "${HEALTH_CHECK_INTERVAL}"
+              echo "::warning::Could not read production workload '$1'; retrying in 15s (${retries_left} retries left)."
+              retries_left=$((retries_left - 1))
+              sleep 15
             done
-            echo "::error::Could not read production workload '$1' to verify its image." >&2
-            return 1
           }
 
           deployed_image=""
           IFS=, read -ra workload_names <<< "${WORKLOAD_NAMES}"
           for workload_name in "${workload_names[@]}"; do
-            workload_json="$(read_workload "${workload_name}")"
+            read_workload "${workload_name}"
             # Match cpflow deploy-image, which updates the first container running an app image.
             live_image="$(
               jq -r --arg prefix "/org/${CPLN_ORG_PRODUCTION}/image/" --arg app "${PRODUCTION_APP_NAME}" \
