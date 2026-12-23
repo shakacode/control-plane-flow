@@ -82,7 +82,7 @@ jobs:
 
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@d535f5172dec02b204866b393d6b20b9b2aaf98d # v1.0.266
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         with:
@@ -149,7 +149,9 @@ jobs:
             you do not know it. Use 0 when there are no findings.
             Only post GitHub comments - don't submit review text as messages.
 
+          # The allow list below is strict only outside auto mode, the action default when allowed_bots is unset.
           claude_args: |
+            --permission-mode default
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
 
       # A successful execution is not proof that a review reached this PR head.

@@ -10,7 +10,7 @@ describe Command::DeployImage do
       expect(workload_option[:params]).to include(type: :string, repeatable: true, aliases: ["-w"])
     end
 
-    it "passes repeated --workload flags through Thor as an array" do
+    it "passes --image and repeated --workload flags through Thor" do
       config = instance_double(Config)
       command = instance_double(described_class, call: true)
       captured_options = nil
@@ -21,10 +21,12 @@ describe Command::DeployImage do
       allow(described_class).to receive(:new).with(config).and_return(command)
       allow(Cpflow::Cli).to receive(:show_info_header)
 
-      result = run_cpflow_command("deploy-image", "-a", "test-app", "-w", "frontend", "-w", "worker")
+      result = run_cpflow_command("deploy-image", "-a", "test-app", "-w", "frontend", "-w", "worker",
+                                  "--image", "test-app:5")
 
       expect(result[:status]).to eq(0), result[:stderr]
       expect(captured_options[:workload]).to eq(%w[frontend worker])
+      expect(captured_options[:image]).to eq("test-app:5")
       expect(command).to have_received(:call)
     end
   end
@@ -32,7 +34,8 @@ describe Command::DeployImage do
   describe "#resolve_image_to_deploy" do
     def build_command(image_details:, use_digest_image_ref: true)
       image = "test-app:1"
-      config = instance_double(Config, app: "test-app", org: "test-org", use_digest_image_ref?: use_digest_image_ref)
+      config = instance_double(Config, app: "test-app", org: "test-org", options: {},
+                                       use_digest_image_ref?: use_digest_image_ref)
       cp = instance_double(Controlplane, latest_image: image, fetch_image_details: image_details)
 
       command = described_class.new(config)
@@ -318,6 +321,80 @@ describe Command::DeployImage do
 
         expect { command.call }.to raise_error("release phase failed")
         expect(cp).not_to have_received(:workload_set_image_ref)
+      end
+    end
+
+    context "with --image while a newer image exists" do
+      let(:approved_image) { "test-app:5_#{'a' * 40}" }
+      let(:options) { { run_release_phase: true, image: requested_image } }
+      let(:requested_image) { approved_image }
+
+      before do
+        allow(config).to receive(:[]).with(:release_script).and_return("bundle exec rails db:migrate")
+        allow(config).to receive(:app_cpln_dir).and_return("/nonexistent/.controlplane")
+        allow(cp).to receive(:latest_image).and_return("test-app:9_#{'b' * 40}")
+        allow(Cpflow::Cli).to receive(:start)
+      end
+
+      def expect_failure_before_any_change(message)
+        expect { command.call }.to raise_error(message)
+        expect(cp).not_to have_received(:bind_identity_to_policy)
+        expect(Cpflow::Cli).not_to have_received(:start)
+        expect(cp).not_to have_received(:workload_set_image_ref)
+      end
+
+      it "runs the release script in, and deploys, the named image" do
+        command.call
+
+        expect(Cpflow::Cli).to have_received(:start)
+          .with(["run", "-a", "test-app", "--image", approved_image, "--", "bundle exec rails db:migrate"])
+        expect(cp).to have_received(:workload_set_image_ref)
+          .with("frontend", container: "rails", image: approved_image).once
+        expect(cp).not_to have_received(:latest_image)
+      end
+
+      it "adds the digest of the named image in digest mode" do
+        digest = "sha256:#{'c' * 64}"
+        allow(config).to receive(:use_digest_image_ref?).and_return(true)
+        allow(cp).to receive(:fetch_image_details).with(approved_image).and_return("digest" => digest)
+
+        command.call
+
+        expect(cp).to have_received(:workload_set_image_ref)
+          .with("frontend", container: "rails", image: "#{approved_image}@#{digest}")
+      end
+
+      it "fails before any change when the named image does not exist" do
+        allow(cp).to receive(:fetch_image_details).with(approved_image).and_return(nil)
+
+        expect_failure_before_any_change(/Image '#{approved_image}' does not exist/)
+      end
+
+      [
+        "other-app:5", "test-app-2:5", "/org/other-org/image/test-app:5",
+        "test-app", "test-app:", "test-app:../5", "test-app:5@sha256:#{'a' * 64}", "test-app:5\nx", "latest", ""
+      ].each do |invalid_image|
+        context "when the image is #{invalid_image.inspect}" do
+          let(:requested_image) { invalid_image }
+
+          it "fails before looking up the image or changing anything" do
+            expect_failure_before_any_change(/must name an image of app 'test-app' as 'test-app:TAG'/)
+            expect(cp).not_to have_received(:fetch_image_details)
+          end
+        end
+      end
+
+      context "when --image is omitted" do
+        let(:options) { { run_release_phase: true } }
+
+        it "keeps using the latest image" do
+          command.call
+
+          expect(Cpflow::Cli).to have_received(:start)
+            .with(["run", "-a", "test-app", "--image", "latest", "--", "bundle exec rails db:migrate"])
+          expect(cp).to have_received(:workload_set_image_ref)
+            .with("frontend", container: "rails", image: "test-app:9_#{'b' * 40}")
+        end
       end
     end
 

@@ -246,6 +246,21 @@ Docker credentials, which preserves multi-architecture manifests, preserves
 single-platform manifest format when supported, and avoids pulling image layers
 onto the GitHub Actions runner.
 
+Promotion then deploys that copied production image by name with
+`cpflow deploy-image --image`, and runs the release script in the same image. A
+newer image pushed to the production app in the meantime is not deployed. After
+the health check, promotion reads the image of each app workload. If one has a
+different image of the app, no longer exists, or ran an image of the app before
+the deploy and no longer does, promotion fails and attempts rollback. If Control
+Plane cannot be read after a few tries, promotion still succeeds, and the run
+summary warns that the image is not verified on that workload. The summary
+reports the image that was read.
+
+An app with a post-deploy hook still fails and attempts rollback if its primary
+workload cannot be read, because the hook must not run against an unconfirmed
+image. The health check covers only the primary workload; with `deploy_order`,
+the deploy also waits for each group to be ready.
+
 When you start production promotion, the **preview-promotion** job finishes
 before GitHub requests approval for the protected production Environment. Open
 the run summary’s **Commits ready for production** section before approving. It
@@ -945,7 +960,7 @@ pinned ref, with no copies of the actions. Production promotion is expanded
 into the caller repository so it can own `environment: production`; it pins the
 same source in its own `.cpflow` checkout.
 
-- `cpflow-setup-environment`: installs Ruby, the Control Plane CLI, and `cpflow`, then logs into the target org. By default it builds `cpflow` from the checked-out upstream `control-plane-flow` ref; set the `CPFLOW_VERSION` repository variable only when you want to force a published RubyGems release.
+- `cpflow-setup-environment`: installs Ruby, the Control Plane CLI, and `cpflow`, then logs into the target org. Every cpflow workflow runs `cpflow` on the action's default Ruby (currently 3.2), not the app's Ruby. The app's Ruby is used only inside its Docker image. A custom workflow that calls this action directly should pass `working_directory: .cpflow` for the same behavior, or set `ruby_version`; otherwise the action detects the version from the workspace root. By default it builds `cpflow` from the checked-out upstream `control-plane-flow` ref; set the `CPFLOW_VERSION` repository variable only when you want to force a published RubyGems release.
 - `cpflow-build-docker-image`: builds and pushes the app image with the desired commit SHA
 - `cpflow-delete-control-plane-app`: safely deletes temporary apps and refuses to touch names outside the configured review-app prefix
 
@@ -1363,9 +1378,12 @@ When the agent applies this to a project, it should avoid hardcoding app names o
 ### Review-app deployment reporting
 
 The reusable review deployment, deletion, and stale cleanup jobs pin Ubuntu 24.04 rather than following
-`ubuntu-latest`, because an application Ruby patch release may not have a
-prebuilt binary for a newly introduced runner image. This does not change the
-application's declared Ruby version.
+`ubuntu-latest`, because a Ruby release may not have a prebuilt binary for a
+newly introduced runner image. These jobs install the setup action's default
+Ruby to run `cpflow`. They do not read the application's declared Ruby version,
+so an application can adopt a new Ruby patch release before the runner's Ruby
+installer supports it. Review-app hooks and release scripts run in the
+application's image.
 
 After source authorization and review configuration resolution, the workflow
 records an explicitly requested target commit, PR number, workflow run, and transient GitHub
