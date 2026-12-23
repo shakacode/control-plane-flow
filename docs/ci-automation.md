@@ -250,8 +250,9 @@ Promotion then deploys that copied production image by name with
 `cpflow deploy-image --image`, and runs the release script in the same image. A
 newer image pushed to the production app in the meantime is not deployed. After
 the health check, promotion reads the image set on each app workload. If one is
-set to a different app image, promotion fails and attempts rollback; otherwise
-the run summary reports that image. The health check covers only the primary
+set to a different app image, or still cannot be read after about five minutes
+of retries, promotion fails and attempts rollback. Otherwise the run summary
+reports that image. The health check covers only the primary
 workload; with `deploy_order`, the deploy also waits for each group to be ready.
 
 When you start production promotion, the **preview-promotion** job finishes

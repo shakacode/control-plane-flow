@@ -1438,7 +1438,8 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
 
           {
             "failed" => "echo '{'; exit 1", "empty" => "true",
-            "incomplete" => %q(echo '{"spec":{"containers":[{"name":"worker"}]}}')
+            "incomplete" => %q(echo '{"spec":{"containers":[{"name":"worker"}]}}'),
+            "blank image" => %q(echo '{"spec":{"containers":[{"name":"worker","image":""}]}}')
           }.each do |kind, bad_read|
             it "retries #{kind} reads up to a limit shared by all workloads" do
               workloads = %w[rails worker].to_h { |name| [name, ["/org/production/image/app:2"]] }

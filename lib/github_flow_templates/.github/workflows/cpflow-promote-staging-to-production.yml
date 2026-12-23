@@ -862,7 +862,7 @@ jobs:
           retries_left=20
           read_workload() {
             until workload_json="$(cpln workload get "$1" --gvc "${PRODUCTION_APP_NAME}" --org "${CPLN_ORG_PRODUCTION}" -o json)" &&
-              jq -e '.spec.containers | length > 0 and all(.[]; (.image | type) == "string")' <<< "${workload_json}" >/dev/null; do
+              jq -e '.spec.containers | arrays | length > 0 and all(.[]; .image | type == "string" and . != "")' <<< "${workload_json}" >/dev/null; do
               if [[ "${retries_left}" -eq 0 ]]; then
                 echo "::error::Could not read production workload '$1' to verify its image."
                 return 1
