@@ -957,9 +957,11 @@ as its suspension. The tag records the workload ID and next version. Cleanup
 verifies the response and leaves pre-existing stops alone. A missing configured
 workload blocks the entire app, including writes to the remaining roles. After
 you add a workload to the configuration, each sweep reports a failure for older
-apps that lack it and leaves them running. Delete those apps, or add the
-workload's template to the pull request branch and then redeploy. A redeploy
-without that template fails before the deploy step and retains the lock.
+apps that lack it and leaves them running. Delete those apps, or update the
+pull request branch with the workload's template and its `controlplane.yml`
+entries, including `setup_app_templates`, and then redeploy. If the rollout
+policy lists the workload, a redeploy without them fails before the deploy step
+and retains the lock.
 Cleanup checks configuration before locking. If the age lookup fails, or the
 stop helper fails before its first write, it releases the verified lock. Once a
 write may have started, a failure retains the lock. The sweep continues with the next app

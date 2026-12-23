@@ -161,6 +161,7 @@ class ReviewTests(unittest.TestCase):
         for self.listing in ({"items": {}}, {"links": [{"rel": "next"}]}):
             with self.assertRaisesRegex(LockError, "new: could not confirm"):
                 self.app.preflight(["new"], "resume")
+        self.listing = {}
 
         def misroute(method, path, body=None):  # A proxy's 404 for a workload that exists.
             if path.endswith("/web"):
