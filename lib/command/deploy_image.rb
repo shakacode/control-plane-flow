@@ -13,18 +13,20 @@ module Command
     NAME = "deploy-image"
     OPTIONS = [
       app_option(required: true),
+      image_option,
       workload_option(repeatable: true),
       run_release_phase_option,
       use_digest_image_ref_option
     ].freeze
-    DESCRIPTION = "Deploys the latest image to app workloads, and runs a release script (optional)"
+    DESCRIPTION = "Deploys the latest or a named image to app workloads, and runs a release script (optional)"
     LONG_DESCRIPTION = <<~DESC
       - Deploys the latest image to app workloads
+      - Use `--image`/`-i` with `APP_NAME:TAG` to deploy that image instead of the latest one; it must exist and belong to the app
       - Use `--workload`/`-w` one or more times to deploy only selected app workloads
       - If `deploy_order` is configured and no `--workload` is provided, deploys ordered workload groups one at a time and waits for each group to be ready before continuing
       - Workloads listed in `app_workloads` but omitted from `deploy_order` deploy last as an implicit final group
       - Runs a release script before deploying if `release_script` is specified in the `.controlplane/controlplane.yml` file and `--run-release-phase` is provided
-      - The release script is run in the context of `cpflow run` with the latest image
+      - The release script is run in the context of `cpflow run` with the latest image, or with the image named by `--image`
       - If the release script exits with a non-zero code, the command will stop executing and also exit with a non-zero code
       - If `use_digest_image_ref` is `true` in the `.controlplane/controlplane.yml` file or `--use-digest-image-ref` option is provided, deployed image's reference will include its digest
       - Repairs missing `shared_secret_grants` policy bindings before running a release phase or updating workloads
@@ -33,6 +35,9 @@ module Command
       ```sh
       # Deploys the latest image to all app workloads.
       cpflow deploy-image -a $APP_NAME
+
+      # Deploys a specific image, even if a newer one exists.
+      cpflow deploy-image -a $APP_NAME --image $APP_NAME:123
 
       # Deploys only one app workload.
       cpflow deploy-image -a $APP_NAME -w node-renderer
@@ -187,15 +192,23 @@ module Command
     end
 
     def resolve_image_to_deploy
-      image = cp.latest_image
+      image = requested_image || cp.latest_image
       # Preserve the pre-existing fail-fast check so missing images are reported
       # before workloads are touched.
       image_details = fetch_image_details!(image)
 
       return image unless config.use_digest_image_ref?
 
-      # Control Plane accepts the tagged digest form returned here; latest_image currently returns app:N.
+      # Control Plane accepts the tagged digest form returned here; the image is always app:TAG here.
       "#{image}@#{image_digest!(image, image_details)}"
+    end
+
+    def requested_image
+      image = config.options[:image]
+      return if image.nil?
+      return image if image.match?(/\A#{Regexp.escape(config.app)}:\w[\w.-]*\z/)
+
+      raise "--image '#{image}' must name an image of app '#{config.app}' as '#{config.app}:TAG', without a digest."
     end
 
     def fetch_image_details!(image)
@@ -246,7 +259,7 @@ module Command
     end
 
     def run_release_script(release_script)
-      run_command_in_latest_image(release_script, title: "release script")
+      run_command_in_image(release_script, image: requested_image || "latest", title: "release script")
     end
   end
 end

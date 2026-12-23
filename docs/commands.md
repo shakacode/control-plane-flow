@@ -155,11 +155,12 @@ cpflow delete -a $APP_NAME -w $WORKLOAD_NAME
 ### `deploy-image`
 
 - Deploys the latest image to app workloads
+- Use `--image`/`-i` with `APP_NAME:TAG` to deploy that image instead of the latest one; it must exist and belong to the app
 - Use `--workload`/`-w` one or more times to deploy only selected app workloads
 - If `deploy_order` is configured and no `--workload` is provided, deploys ordered workload groups one at a time and waits for each group to be ready before continuing
 - Workloads listed in `app_workloads` but omitted from `deploy_order` deploy last as an implicit final group
 - Runs a release script before deploying if `release_script` is specified in the `.controlplane/controlplane.yml` file and `--run-release-phase` is provided
-- The release script is run in the context of `cpflow run` with the latest image
+- The release script is run in the context of `cpflow run` with the latest image, or with the image named by `--image`
 - If the release script exits with a non-zero code, the command will stop executing and also exit with a non-zero code
 - If `use_digest_image_ref` is `true` in the `.controlplane/controlplane.yml` file or `--use-digest-image-ref` option is provided, deployed image's reference will include its digest
 - Repairs missing `shared_secret_grants` policy bindings before running a release phase or updating workloads
@@ -167,6 +168,9 @@ cpflow delete -a $APP_NAME -w $WORKLOAD_NAME
 ```sh
 # Deploys the latest image to all app workloads.
 cpflow deploy-image -a $APP_NAME
+
+# Deploys a specific image, even if a newer one exists.
+cpflow deploy-image -a $APP_NAME --image $APP_NAME:123
 
 # Deploys only one app workload.
 cpflow deploy-image -a $APP_NAME -w node-renderer

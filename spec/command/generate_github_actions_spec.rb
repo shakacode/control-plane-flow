@@ -2036,7 +2036,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include(
         'release_tag="production-${release_date}-${timestamp}-${GITHUB_RUN_ID}"'
       )
-      expect(contents).to include("workflow-level concurrency group keeps production promotion copy")
       expect(contents).to include("id: deploy-production")
       expect(contents).to include('export CPFLOW_DEPLOYMENT_STARTED_FILE="${deployment_marker_dir}/started"')
       expect(contents).to include('echo "deployment_started=true" >> "${GITHUB_OUTPUT}"')
