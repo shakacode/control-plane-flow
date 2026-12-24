@@ -42,7 +42,7 @@ describe GithubFlowReadiness::Checks do
     def write_pin(name, ref)
       path = playground.join(".github/workflows", name)
       FileUtils.mkdir_p(path.dirname)
-      path.write("    uses: shakacode/control-plane-flow/.github/workflows/#{name}@#{ref}\n")
+      path.write("jobs:\n  run:\n    uses: shakacode/control-plane-flow/.github/workflows/#{name}@#{ref}\n")
     end
 
     before { stub_const("Cpflow::VERSION", "6.4.0") }

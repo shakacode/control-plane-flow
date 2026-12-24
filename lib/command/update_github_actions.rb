@@ -192,7 +192,8 @@ module Command
       end
       if names.any? { |name| pins.commit_sha?(name) }
         notes << "The command pins the v#{Cpflow::VERSION} tag. To pin a commit SHA again, run " \
-                 "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`."
+                 "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`. " \
+                 "That repins every cpflow workflow, not only these."
       end
       notes.map { |note| "\n#{note}" }.join
     end
@@ -203,8 +204,6 @@ module Command
 
     def staging_branch_needed?(names)
       names.include?(STAGING_WORKFLOW_PATH.basename.to_s) && !staging_branch_inferable?(existing_staging_branches)
-    rescue Psych::Exception
-      true
     end
 
     def print_post_update_message
@@ -223,11 +222,6 @@ module Command
       end
 
       branches.first unless default_staging_branches?(branches)
-    rescue Psych::Exception => e
-      Shell.abort(
-        "Could not parse #{STAGING_WORKFLOW_PATH}: #{e.message}. " \
-        "Pass --staging-branch BRANCH to explicitly replace its staging deployment branch."
-      )
     end
 
     def staging_branch_inferable?(branches)
@@ -250,6 +244,11 @@ module Command
       workflow = YAML.load_file(STAGING_WORKFLOW_PATH, aliases: true)
       workflow_on = workflow.is_a?(Hash) ? workflow["on"] || workflow[true] : nil
       workflow_on.is_a?(Hash) ? workflow_on : {}
+    rescue Psych::SyntaxError => e
+      Shell.abort(
+        "Could not parse #{STAGING_WORKFLOW_PATH}: #{e.message}. " \
+        "Pass --staging-branch BRANCH to explicitly replace its staging deployment branch."
+      )
     end
   end
 end

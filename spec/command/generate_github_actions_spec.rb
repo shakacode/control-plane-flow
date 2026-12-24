@@ -570,24 +570,17 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       end
 
       it "asks for the staging branch when it cannot infer one" do
-        [
-          staging_workflow_path.read.sub('["main", "master"]', '["develop", "hotfix"]'),
-          "#{staging_workflow_path.read}\nextra: *undefined_alias\n"
-        ].each do |contents|
-          staging_workflow_path.write(contents)
-          pin_workflows("v6.2.0")
+        staging_workflow_path.write(staging_workflow_path.read.sub('["main", "master"]', '["develop", "hotfix"]'))
+        pin_workflows("v6.2.0")
+        output = update[:stderr]
+        arguments = printed_arguments(output)
+        before = generated_tree_snapshot
 
-          output = update[:stderr]
-          arguments = printed_arguments(output)
-
-          before = generated_tree_snapshot
-
-          expect(output).to include("Add `--staging-branch` with the branch that deploys staging")
-          expect(update(*arguments)[:status]).not_to eq(0)
-          expect(generated_tree_snapshot).to eq(before)
-          expect(update(*arguments, "--staging-branch", "develop")[:status]).to eq(0)
-          expect(update[:stderr]).to be_empty
-        end
+        expect(output).to include("Add `--staging-branch` with the branch that deploys staging")
+        expect(update(*arguments)[:status]).not_to eq(0)
+        expect(generated_tree_snapshot).to eq(before)
+        expect(update(*arguments, "--staging-branch", "develop")[:status]).to eq(0)
+        expect(update[:stderr]).to be_empty
       end
 
       it "prints a command that wins over a ref override saved in .env" do

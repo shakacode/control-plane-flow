@@ -6,12 +6,12 @@ require "yaml"
 #
 # Downstream repos often pin a commit SHA and name its release in a trailing comment
 # (`@<sha> # v6.2.0`, as `bin/pin-cpflow-github-ref` writes it). Loading YAML drops that
-# comment, so this walks the parsed nodes and reads the comment from each pin's source line.
+# comment, so the pins come from the YAML and the SHA labels from the text.
 class WorkflowPins
   REPOSITORY = "shakacode/control-plane-flow"
-  REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@.}
-  REF_KEYS = %w[uses control_plane_flow_ref].freeze
+  REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@(.+)\z}
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}\z/i
+  LABELLED_SHA = /\b([0-9a-f]{40})["']?[ \t]+#[ \t]*(\S+)/i
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
 
   def initialize(root_path = Dir.pwd, installed: Cpflow::VERSION)
@@ -34,7 +34,7 @@ class WorkflowPins
   end
 
   def commit_sha?(name)
-    pins(name).any? { |ref, _label| ref.match?(FULL_COMMIT_SHA) }
+    pins(name).any? { |ref| ref.match?(FULL_COMMIT_SHA) }
   end
 
   private
@@ -46,7 +46,8 @@ class WorkflowPins
   # A file is as old as its oldest pin. Workflows without a cpflow pin belong to the app.
   def versions
     @versions ||= workflow_names.reject { |name| pins(name).empty? }.to_h do |name|
-      [name, pins(name).filter_map { |ref, label| release(ref, label) }.min]
+      labels = text(name).scan(LABELLED_SHA).to_h
+      [name, pins(name).filter_map { |ref| release(labels.fetch(ref, ref)) }.min]
     end
   end
 
@@ -54,42 +55,37 @@ class WorkflowPins
     Command::GenerateGithubActions.workflow_names.select { |name| workflow_path(name).file? }
   end
 
-  # Returns [ref, comment label] pairs.
+  # Reads only where GitHub uses a ref: a job's or step's `uses`, and a step's inputs.
   def pins(name)
-    text = workflow_path(name).read(encoding: "UTF-8").scrub
-    document = Psych.parse(text)
-    return [] unless document
-
-    document.grep(Psych::Nodes::Mapping).flat_map { |mapping| mapping_pins(mapping, text.lines) }
-  rescue Psych::SyntaxError
-    [["", nil]]
+    workflow = YAML.safe_load(text(name), aliases: true)
+    jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
+    (jobs + jobs.flat_map { |job| hashes(job["steps"]) }).flat_map { |node| node_pins(node) }
+  rescue Psych::Exception
+    [""]
   end
 
-  def mapping_pins(mapping, lines)
-    values = scalar_values(mapping)
-    nodes = values.values_at(*REF_KEYS).compact.select { |node| node.value.match?(REUSABLE_REF) }
-    nodes << values["ref"] if values["repository"]&.value == REPOSITORY
-
-    nodes.compact.map { |node| pin(node, lines[node.end_line].to_s) }
+  def hashes(collection)
+    collection = collection.values if collection.is_a?(Hash)
+    Array(collection).grep(Hash)
   end
 
-  def scalar_values(mapping)
-    pairs = mapping.children.each_slice(2).select { |pair| pair.all?(Psych::Nodes::Scalar) }
-    pairs.to_h { |key, value| [key.value, value] }
+  def node_pins(node)
+    inputs = node["with"].is_a?(Hash) ? node["with"] : {}
+    refs = [node["uses"], inputs["control_plane_flow_ref"]].filter_map { |value| value.to_s[REUSABLE_REF, 1] }
+    refs << inputs["ref"].to_s if inputs["repository"] == REPOSITORY
+    refs
   end
 
-  def pin(node, line)
-    ref = node.value.split("@", 2).last
-    [ref, line[/#{Regexp.escape(ref)}["']?[ \t]+#[ \t]*(\S+)/, 1]]
+  def text(name)
+    workflow_path(name).read(encoding: "UTF-8").scrub
   end
 
   def workflow_path(name)
     @root_path.join(".github/workflows", name)
   end
 
-  def release(ref, label)
-    tag = ref.match?(FULL_COMMIT_SHA) ? label : ref
-    version = tag.to_s[RELEASE_TAG, 1]&.tr("-", ".")
+  def release(ref)
+    version = ref[RELEASE_TAG, 1]&.tr("-", ".")
     Gem::Version.new(version) if version && Gem::Version.correct?(version)
   end
 end

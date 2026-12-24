@@ -18,7 +18,11 @@ describe WorkflowPins do
   end
 
   def write_uses(ref)
-    write_workflow("    uses: shakacode/control-plane-flow/.github/workflows/cpflow-deploy-review-app.yml@#{ref}\n")
+    write_workflow(<<~YAML)
+      jobs:
+        deploy:
+          uses: shakacode/control-plane-flow/.github/workflows/cpflow-deploy-review-app.yml@#{ref}
+    YAML
   end
 
   def older_versions
@@ -82,7 +86,7 @@ describe WorkflowPins do
     expect(pins.commit_sha?(name)).to be(true)
   end
 
-  it "ignores a ref that is only mentioned in a comment or a name" do
+  it "ignores a ref that GitHub never runs" do
     old = "shakacode/control-plane-flow/.github/workflows/cpflow-deploy-review-app.yml@v6.2.0"
     write_workflow(<<~YAML)
       name: Deploy # formerly #{old}
@@ -90,6 +94,13 @@ describe WorkflowPins do
       jobs:
         deploy:
           name: replaces #{old}
+          env:
+            uses: #{old}
+          strategy:
+            matrix:
+              include:
+                - repository: shakacode/control-plane-flow
+                  ref: v6.2.0
           uses: #{old.sub('v6.2.0', 'v6.4.0')}
     YAML
 
@@ -101,17 +112,21 @@ describe WorkflowPins do
       ["repository: shakacode/control-plane-flow", "path: .cpflow", "ref: v6.2.0"],
       ["ref: '#{sha}' # v6.2.0", "path: .cpflow", "repository: shakacode/control-plane-flow"]
     ].each do |keys|
-      write_workflow("steps:\n  - with:\n#{keys.map { |key| "      #{key}\n" }.join}")
+      write_workflow("jobs:\n  promote:\n    steps:\n    - with:\n#{keys.map { |key| "        #{key}\n" }.join}")
 
       expect(described_class.new(root, installed: "6.4.0").older).not_to be_empty, keys.inspect
     end
   end
 
-  it "cannot tell the release of invalid YAML" do
-    write_workflow("on: [unbalanced\n")
+  it "cannot tell the release of invalid YAML or an empty checkout ref" do
+    checkout = "jobs:\n  promote:\n    steps:\n    - with:\n        repository: shakacode/control-plane-flow\n"
+    ["on: [unbalanced\n", "on: *undefined\n", "#{checkout}        ref: ''\n", checkout].each do |contents|
+      write_workflow(contents)
+      unreadable = described_class.new(root, installed: "6.4.0")
 
-    expect([pins.older, pins.newer]).to all(be_empty)
-    expect(pins.unknown).to eq(["cpflow-deploy-review-app.yml"])
+      expect([unreadable.older, unreadable.newer]).to all(be_empty), contents
+      expect(unreadable.unknown).to eq(["cpflow-deploy-review-app.yml"]), contents
+    end
   end
 
   it "ignores app-owned workflows and files cpflow does not generate" do
