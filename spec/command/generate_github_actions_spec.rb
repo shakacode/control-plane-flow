@@ -564,7 +564,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         output = update[:stderr]
         arguments = printed_arguments(output)
 
-        expect(output).to include("That repins every cpflow workflow")
+        expect(output).to include("That repins every generated cpflow workflow")
         expect(arguments).to include("cpflow-deploy-review-app.yml")
         expect(arguments).not_to include("cpflow-deploy-staging.yml")
         expect(arguments).not_to include("cpflow-help-command.yml")

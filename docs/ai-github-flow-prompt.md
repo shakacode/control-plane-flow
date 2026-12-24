@@ -58,7 +58,7 @@ When bumping the `cpflow` gem in a downstream repo:
   them. Run that command, or the app keeps running the old workflows.
 - Replacement overwrites the named files: review the diff and reapply downstream customizations. If
   the repo pins commit SHAs, pin the new release's SHA with `bin/pin-cpflow-github-ref`, which
-  repins every cpflow workflow.
+  repins every generated cpflow workflow.
 - Finish when `cpflow update-github-actions` lists no older workflows.
 - A differing existing validator blocks all writes: preserve its downstream checks in executable
   `bin/test-cpflow-github-flow-custom`, then remove or rename the old generated validator before

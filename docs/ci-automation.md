@@ -1220,7 +1220,7 @@ bundle exec cpflow update-github-actions --workflows \
 ```
 
 Each selected wrapper is replaced in full with the installed gem's template
-and release tag. The command names each file whose contents changed. Review the
+and release tag, or the ref in `CPFLOW_GITHUB_ACTIONS_REF` when that is set. The command names each file whose contents changed. Review the
 diff and reapply downstream changes before committing. If you pin commit SHAs,
 run `bin/pin-cpflow-github-ref` again. Unselected wrappers keep their refs: preservation is not evidence
 that old wrappers are compatible with the new release. Migrate wrapper

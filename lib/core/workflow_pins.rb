@@ -14,7 +14,10 @@ class WorkflowPins
   # cpflow 6.0.0 kept copies of its actions in the caller's repository.
   CPFLOW_ACTIONS = ["./.cpflow/.github/actions/", "./.github/actions/cpflow-"].freeze
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}(?:#|\z)/i
-  LABELLED_SHA = /\b([0-9a-f]{40})(["']?)[ \t]+#[ \t]*(v[0-9A-Za-z.-]+)(?:[ \t\r][^\n]*)?$/i
+  LABELLED_SHA = /
+    ^([ \t]*(?:-[ \t]+)?(?:uses|ref|control_plane_flow_ref):[ \t]+["']?[^\s"'\#]*\b[0-9a-f]{40})(["']?)
+    [ \t]+\#[ \t]*(v[0-9a-z.-]+)(?:[ \t\r][^\n]*)?$
+  /ix
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
 
   def initialize(root_path = Dir.pwd, installed: Cpflow::VERSION)
