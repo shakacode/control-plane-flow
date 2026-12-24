@@ -171,7 +171,7 @@ bin/test-cpflow-github-flow bundle exec cpflow
 
 If it lists workflows that still run an older cpflow, run the `--workflows`
 command it prints. Until you do, those workflows keep running the old release.
-That command replaces only the files it names:
+That command replaces only the workflows it names:
 
 ```sh
 cpflow update-github-actions --workflows FILE...

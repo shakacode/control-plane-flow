@@ -11,7 +11,10 @@ class WorkflowPins
   REPOSITORY = "shakacode/control-plane-flow"
   REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@(.+)\z}
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}\z/i
-  LABELLED_SHA = /\b([0-9a-f]{40})["']?[ \t]+#[ \t]*(\S+)/i
+  LABELLED_SHA = /
+    ^[ \t]*(?:-[ \t]+)?(?:uses|ref|control_plane_flow_ref):[^\n\#]*
+    \b([0-9a-f]{40})["']?[ \t]+\#[ \t]*(\S+)
+  /ix
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
 
   def initialize(root_path = Dir.pwd, installed: Cpflow::VERSION)
@@ -55,7 +58,8 @@ class WorkflowPins
     Command::GenerateGithubActions.workflow_names.select { |name| workflow_path(name).file? }
   end
 
-  # Reads only where GitHub uses a ref: a job's or step's `uses`, and a step's inputs.
+  # Reads only where a workflow uses a cpflow ref: a job's or step's `uses`, the checkout of
+  # cpflow's source, and the setup input.
   def pins(name)
     workflow = YAML.safe_load(text(name), aliases: true)
     jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
@@ -72,7 +76,8 @@ class WorkflowPins
   def node_pins(node)
     inputs = node["with"].is_a?(Hash) ? node["with"] : {}
     refs = [node["uses"], inputs["control_plane_flow_ref"]].filter_map { |value| value.to_s[REUSABLE_REF, 1] }
-    refs << inputs["ref"].to_s if inputs["repository"] == REPOSITORY
+    checkout = node["uses"].to_s.start_with?("actions/checkout@")
+    refs << inputs["ref"].to_s if checkout && inputs["repository"] == REPOSITORY
     refs
   end
 

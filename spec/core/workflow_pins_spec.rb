@@ -74,6 +74,7 @@ describe WorkflowPins do
         promote-to-production:
           steps:
             - name: Checkout control-plane-flow actions — ✓
+              uses: actions/checkout@v7
               with:
                 repository: shakacode/control-plane-flow
                 ref: #{sha} # v5.2.0
@@ -102,9 +103,24 @@ describe WorkflowPins do
                 - repository: shakacode/control-plane-flow
                   ref: v6.2.0
           uses: #{old.sub('v6.2.0', 'v6.4.0')}
+        report:
+          steps:
+            - uses: example/report@v1
+              with:
+                repository: shakacode/control-plane-flow
+                ref: v6.2.0
     YAML
 
     expect(older_versions).to be_empty
+  end
+
+  it "takes a SHA's release from the line that uses it" do
+    { "v6.4.0" => "v6.2.0", "v6.2.0" => "v6.4.0" }.each do |used, mentioned|
+      write_uses("#{sha} # #{used}\n    # uses: shakacode/control-plane-flow/x@#{sha} # #{mentioned}")
+
+      older = described_class.new(root, installed: "6.4.0").older
+      expect(older.empty?).to be(used == "v6.4.0"), used
+    end
   end
 
   it "finds a checkout pin wherever its keys are" do
@@ -112,15 +128,23 @@ describe WorkflowPins do
       ["repository: shakacode/control-plane-flow", "path: .cpflow", "ref: v6.2.0"],
       ["ref: '#{sha}' # v6.2.0", "path: .cpflow", "repository: shakacode/control-plane-flow"]
     ].each do |keys|
-      write_workflow("jobs:\n  promote:\n    steps:\n    - with:\n#{keys.map { |key| "        #{key}\n" }.join}")
+      step = ["- uses: actions/checkout@v7", "  with:", *keys.map { |key| "    #{key}" }]
+      write_workflow("jobs:\n  promote:\n    steps:\n#{step.map { |line| "      #{line}\n" }.join}")
 
       expect(described_class.new(root, installed: "6.4.0").older).not_to be_empty, keys.inspect
     end
   end
 
   it "cannot tell the release of invalid YAML or an empty checkout ref" do
-    checkout = "jobs:\n  promote:\n    steps:\n    - with:\n        repository: shakacode/control-plane-flow\n"
-    ["on: [unbalanced\n", "on: *undefined\n", "#{checkout}        ref: ''\n", checkout].each do |contents|
+    checkout = <<~YAML
+      jobs:
+        promote:
+          steps:
+            - uses: actions/checkout@v7
+              with:
+                repository: shakacode/control-plane-flow
+    YAML
+    ["on: [unbalanced\n", "on: *undefined\n", "#{checkout}          ref: ''\n", checkout].each do |contents|
       write_workflow(contents)
       unreadable = described_class.new(root, installed: "6.4.0")
 
