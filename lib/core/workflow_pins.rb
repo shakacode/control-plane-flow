@@ -1,17 +1,16 @@
 # frozen_string_literal: true
 
+require "yaml"
+
 # Compares the cpflow release each generated workflow pins with the installed gem.
 #
 # Downstream repos often pin a commit SHA and name its release in a trailing comment
-# (`@<sha> # v6.2.0`, as `bin/pin-cpflow-github-ref` writes it). A YAML parser drops that
-# comment, so this reads the raw text.
+# (`@<sha> # v6.2.0`, as `bin/pin-cpflow-github-ref` writes it). Loading YAML drops that
+# comment, so this walks the parsed nodes and reads the comment from each pin's source line.
 class WorkflowPins
-  REF = /["']?(?<ref>[^\s"'#]+)["']?(?:[ \t]+#[ \t]*(?<label>\S+))?/
-  # Match only the keys that select what runs, so a ref mentioned in a comment doesn't count.
-  PATTERNS = [
-    %r{^[ \t]*(?:-[ \t]+)?(?:uses|control_plane_flow_ref):[ \t]+["']?shakacode/control-plane-flow/[^\s@]+@#{REF}},
-    %r{^[ \t]*repository:[ \t]+["']?shakacode/control-plane-flow\b[^\n]*\n[ \t]+ref:[ \t]+#{REF}}
-  ].freeze
+  REPOSITORY = "shakacode/control-plane-flow"
+  REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@.}
+  REF_KEYS = %w[uses control_plane_flow_ref].freeze
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}\z/i
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
 
@@ -29,7 +28,7 @@ class WorkflowPins
     known.select { |_name, version| version > @installed }
   end
 
-  # Workflows that pin cpflow without naming a release, such as a bare SHA or a branch.
+  # Workflows whose release can't be read: a bare SHA, a branch, or a file that isn't valid YAML.
   def unknown
     versions.select { |_name, version| version.nil? }.keys
   end
@@ -55,9 +54,33 @@ class WorkflowPins
     Command::GenerateGithubActions.workflow_names.select { |name| workflow_path(name).file? }
   end
 
+  # Returns [ref, comment label] pairs.
   def pins(name)
     text = workflow_path(name).read(encoding: "UTF-8").scrub
-    PATTERNS.flat_map { |pattern| text.scan(pattern) }
+    document = Psych.parse(text)
+    return [] unless document
+
+    document.grep(Psych::Nodes::Mapping).flat_map { |mapping| mapping_pins(mapping, text.lines) }
+  rescue Psych::SyntaxError
+    [["", nil]]
+  end
+
+  def mapping_pins(mapping, lines)
+    values = scalar_values(mapping)
+    nodes = values.values_at(*REF_KEYS).compact.select { |node| node.value.match?(REUSABLE_REF) }
+    nodes << values["ref"] if values["repository"]&.value == REPOSITORY
+
+    nodes.compact.map { |node| pin(node, lines[node.end_line].to_s) }
+  end
+
+  def scalar_values(mapping)
+    pairs = mapping.children.each_slice(2).select { |pair| pair.all?(Psych::Nodes::Scalar) }
+    pairs.to_h { |key, value| [key.value, value] }
+  end
+
+  def pin(node, line)
+    ref = node.value.split("@", 2).last
+    [ref, line[/#{Regexp.escape(ref)}["']?[ \t]+#[ \t]*(\S+)/, 1]]
   end
 
   def workflow_path(name)

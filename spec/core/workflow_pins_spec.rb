@@ -96,6 +96,24 @@ describe WorkflowPins do
     expect(older_versions).to be_empty
   end
 
+  it "finds a checkout pin wherever its keys are" do
+    [
+      ["repository: shakacode/control-plane-flow", "path: .cpflow", "ref: v6.2.0"],
+      ["ref: '#{sha}' # v6.2.0", "path: .cpflow", "repository: shakacode/control-plane-flow"]
+    ].each do |keys|
+      write_workflow("steps:\n  - with:\n#{keys.map { |key| "      #{key}\n" }.join}")
+
+      expect(described_class.new(root, installed: "6.4.0").older).not_to be_empty, keys.inspect
+    end
+  end
+
+  it "cannot tell the release of invalid YAML" do
+    write_workflow("on: [unbalanced\n")
+
+    expect([pins.older, pins.newer]).to all(be_empty)
+    expect(pins.unknown).to eq(["cpflow-deploy-review-app.yml"])
+  end
+
   it "ignores app-owned workflows and files cpflow does not generate" do
     write_workflow("on: push\n")
     write_workflow("uses: shakacode/control-plane-flow/.github/workflows/x.yml@v1.0.0\n", name: "other.yml")

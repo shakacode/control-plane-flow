@@ -572,7 +572,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       it "asks for the staging branch when it cannot infer one" do
         [
           staging_workflow_path.read.sub('["main", "master"]', '["develop", "hotfix"]'),
-          "#{staging_workflow_path.read}\non: [unbalanced\n",
           "#{staging_workflow_path.read}\nextra: *undefined_alias\n"
         ].each do |contents|
           staging_workflow_path.write(contents)
@@ -581,18 +580,28 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
           output = update[:stderr]
           arguments = printed_arguments(output)
 
-          expect(output).to include("Replace BRANCH with the branch that deploys staging.")
-          expect(arguments.last(2)).to eq(%w[--staging-branch BRANCH])
-          expect(update(*arguments[0..-2], "develop")[:status]).to eq(0)
+          before = generated_tree_snapshot
+
+          expect(output).to include("Add `--staging-branch` with the branch that deploys staging")
+          expect(update(*arguments)[:status]).not_to eq(0)
+          expect(generated_tree_snapshot).to eq(before)
+          expect(update(*arguments, "--staging-branch", "develop")[:status]).to eq(0)
           expect(update[:stderr]).to be_empty
         end
       end
 
-      it "says to unset a ref override that would keep the old release" do
+      it "prints a command that wins over a ref override saved in .env" do
         pin_workflows("v6.2.0")
-        stub_env("CPFLOW_GITHUB_ACTIONS_REF", "v6.2.0")
+        playground.join(".env").write("CPFLOW_GITHUB_ACTIONS_REF=v6.2.0\n")
+        cpflow = "ruby #{Cpflow.root_path.join('bin/cpflow').to_s.shellescape}"
+        plain_update = "#{cpflow} update-github-actions"
 
-        expect(update[:stderr]).to include("Unset CPFLOW_GITHUB_ACTIONS_REF first", "pins v6.2.0 instead")
+        output, = Open3.capture2e(plain_update, chdir: playground.to_s)
+        printed = output[/^  (CPFLOW_GITHUB_ACTIONS_REF=\S+ cpflow update-github-actions .*)$/, 1]
+        _output, status = Open3.capture2e(printed.sub(" cpflow ", " #{cpflow} "), chdir: playground.to_s)
+
+        expect(status).to be_success
+        expect(Open3.capture2e(plain_update, chdir: playground.to_s).first).not_to include("older cpflow")
       end
 
       it "warns in the generated validator without failing it" do
