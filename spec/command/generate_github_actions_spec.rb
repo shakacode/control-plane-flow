@@ -520,6 +520,82 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(generated_action_path("setup-node-cache").read).to eq("name: Downstream action\n")
     end
 
+    context "when workflows pin an older release than the installed gem" do
+      let(:old_sha) { "4c1d987d66e3f9707d7628235ffdb0dfa6a5d266" }
+
+      def pin_workflows(*args)
+        _stdout, stderr, status = Open3.capture3(pin_cpflow_ref_path.to_s, *args)
+        expect(status).to be_success, stderr
+      end
+
+      def update(*args)
+        inside_dir(playground) { run_cpflow_command("update-github-actions", *args) }
+      end
+
+      def printed_arguments(output)
+        output[/^\s+cpflow update-github-actions (--workflows .*)$/, 1].split
+      end
+
+      it "prints a command that brings every workflow up to date" do
+        staging_workflow_path.write(staging_workflow_path.read.sub('["main", "master"]', '["develop"]'))
+        pin_workflows("--version", "v6.2.0", old_sha)
+
+        output = update[:stderr]
+        expect(output).to include("- cpflow-promote-staging-to-production.yml (6.2.0)")
+        expect(output).to include("bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA")
+        result = update(*printed_arguments(output))
+
+        expect(result[:status]).to eq(0)
+        expect(result[:stderr]).to include("Replaced these workflows in full", "- cpflow-deploy-staging.yml")
+        expect(result[:stderr]).not_to include("older cpflow")
+        expect(Dir[playground.join(".github/workflows/*.yml")].map { |path| File.read(path) }.join)
+          .not_to include(old_sha)
+        expect(staging_workflow_path.read).to include('branches: ["develop"]')
+        expect(update[:stderr]).to be_empty
+      end
+
+      it "names only the outdated workflows that exist and changes none of them" do
+        staging_workflow_path.delete
+        pin_workflows("v6.2.0")
+        current = help_workflow_path.read.gsub("v6.2.0", "v#{Cpflow::VERSION}")
+        help_workflow_path.write(current)
+        before = generated_tree_snapshot
+
+        arguments = printed_arguments(update[:stderr])
+
+        expect(arguments).to include("cpflow-deploy-review-app.yml")
+        expect(arguments).not_to include("cpflow-deploy-staging.yml")
+        expect(arguments).not_to include("cpflow-help-command.yml")
+        expect(generated_tree_snapshot).to eq(before)
+      end
+
+      it "asks for the staging branch when it cannot infer one" do
+        [
+          staging_workflow_path.read.sub('["main", "master"]', '["develop", "hotfix"]'),
+          "#{staging_workflow_path.read}\non: [unbalanced\n"
+        ].each do |contents|
+          staging_workflow_path.write(contents)
+          pin_workflows("v6.2.0")
+
+          output = update[:stderr]
+          arguments = printed_arguments(output)
+
+          expect(output).to include("Replace BRANCH with the branch that deploys staging.")
+          expect(arguments.last(2)).to eq(%w[--staging-branch BRANCH])
+          expect(update(*arguments[0..-2], "develop")[:status]).to eq(0)
+          expect(update[:stderr]).to be_empty
+        end
+      end
+
+      it "warns in the generated validator without failing it" do
+        pin_workflows("--version", "v6.2.0", old_sha)
+        command = ["ruby", Cpflow.root_path.join("bin/cpflow").to_s]
+        stdout, = with_stubbed_actionlint { |env| Open3.capture3(env, test_cpflow_flow_path.to_s, *command) }
+
+        expect(stdout).to include("[WARN] Workflows older than the installed cpflow #{Cpflow::VERSION}")
+      end
+    end
+
     it "says nothing about local action copies when none exist" do
       inside_dir(playground) do
         result = run_cpflow_command("update-github-actions")

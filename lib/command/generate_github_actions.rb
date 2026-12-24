@@ -147,6 +147,10 @@ module Command
       generated_file_sources.keys.freeze
     end
 
+    def self.workflow_names
+      generated_files.grep(%r{\A\.github/workflows/}).map { |path| File.basename(path) }
+    end
+
     def self.source_file(relative_path)
       generated_file_sources.fetch(relative_path).to_s
     end

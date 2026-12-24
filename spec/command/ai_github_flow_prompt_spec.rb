@@ -64,7 +64,7 @@ describe Command::AiGithubFlowPrompt, :enable_validations, :without_config_file 
       ]
     )
     expect(lines.map(&:length).max).to be <= 100
-    expect(lines.grep(/\A- /).length).to eq(39)
+    expect(lines.grep(/\A- /).length).to eq(42)
   end
 
   it "keeps the documented prompt identical to the command's prompt" do

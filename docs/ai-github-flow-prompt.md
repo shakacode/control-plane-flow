@@ -26,6 +26,8 @@ Before generating anything:
   app boundary for this flow, stop and report that as a prerequisite instead of forcing the rollout.
 
 Generate the flow:
+- If `.github/workflows/cpflow-*.yml` files already exist, skip this section and follow the section
+  below on bumping the `cpflow` gem.
 - If `.controlplane/` is missing, run `cpflow generate`.
 - Treat the generated app names as the repo-name default and rename them only if the
   project needs a different prefix.
@@ -52,8 +54,11 @@ When bumping the `cpflow` gem in a downstream repo:
   including their refs and triggers.
 - It reports `.github/actions/cpflow-*` copies left by cpflow 6.0.0; delete them once no workflow is
   pinned to 6.0.0 or names one.
-- Use `cpflow update-github-actions --workflows FILE...` to explicitly select wrappers for
-  replacement, then review the diff and reapply downstream customizations.
+- It lists the workflows still on an older release and prints the `--workflows` command that updates
+  them. Run that command, or the app keeps running the old workflows.
+- Replacement overwrites the named files: review the diff and reapply downstream customizations. If
+  the repo pins commit SHAs, pin the new release's SHA with `bin/pin-cpflow-github-ref`.
+- Finish when `cpflow update-github-actions` lists no older workflows.
 - A differing existing validator blocks all writes: preserve its downstream checks in executable
   `bin/test-cpflow-github-flow-custom`, then remove or rename the old generated validator before
   retrying.

@@ -1,0 +1,91 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "pathname"
+require "tmpdir"
+
+describe WorkflowPins do
+  let(:root) { Pathname.new(Dir.mktmpdir("cpflow-workflow-pins")) }
+  let(:pins) { described_class.new(root, installed: "6.4.0") }
+  let(:sha) { "4c1d987d66e3f9707d7628235ffdb0dfa6a5d266" }
+
+  after { FileUtils.remove_entry(root.to_s) }
+
+  def write_workflow(contents, name: "cpflow-deploy-review-app.yml")
+    path = root.join(".github/workflows", name)
+    FileUtils.mkdir_p(path.dirname)
+    path.write(contents, encoding: "UTF-8")
+  end
+
+  def write_uses(ref)
+    write_workflow("    uses: shakacode/control-plane-flow/.github/workflows/cpflow-deploy-review-app.yml@#{ref}\n")
+  end
+
+  def older_versions
+    pins.older.transform_values(&:to_s)
+  end
+
+  it "reads the release from a tag or from the comment beside a commit SHA" do
+    ["v6.2.0", "#{sha} # v6.2.0", "#{sha}  #v6.2.0 pinned for review"].each do |ref|
+      write_uses(ref)
+
+      versions = described_class.new(root, installed: "6.4.0").older.transform_values(&:to_s)
+      expect(versions).to eq("cpflow-deploy-review-app.yml" => "6.2.0"), ref
+    end
+  end
+
+  it "compares prereleases written with a dash or a dot" do
+    %w[v6.4.0-rc.1 v6.4.0.rc.1].each do |ref|
+      write_uses(ref)
+
+      expect(described_class.new(root, installed: "6.4.0").older).not_to be_empty, ref
+      expect(described_class.new(root, installed: "6.4.0.rc.1").older).to be_empty, ref
+    end
+  end
+
+  it "treats a current release as neither older nor newer" do
+    ["v6.4.0", "#{sha} # v6.4.0"].each do |ref|
+      write_uses(ref)
+      current = described_class.new(root, installed: "6.4.0")
+
+      expect([current.older, current.newer, current.unknown]).to all(be_empty)
+    end
+  end
+
+  it "never calls an unlabelled SHA or a branch older" do
+    [sha, "main", "main # v6.2.0", "#{sha} # reviewed", "#{sha} # v6.2.0-"].each do |ref|
+      write_uses(ref)
+      unlabelled = described_class.new(root, installed: "6.4.0")
+
+      expect(unlabelled.older).to be_empty, ref
+      expect(unlabelled.unknown).to eq(["cpflow-deploy-review-app.yml"]), ref
+    end
+  end
+
+  it "uses the oldest pin in a promotion workflow, including its checkout and action pins" do
+    name = "cpflow-promote-staging-to-production.yml"
+    write_workflow(<<~YAML, name: name)
+      # uses: shakacode/control-plane-flow/.github/workflows/#{name}@v1.0.0
+      jobs:
+        promote-to-production:
+          steps:
+            - name: Checkout control-plane-flow actions — ✓
+              with:
+                repository: shakacode/control-plane-flow
+                ref: #{sha} # v5.2.0
+            - uses: "shakacode/control-plane-flow/.github/actions/cpflow-validate-config@v6.4.0"
+            - with:
+                control_plane_flow_ref: shakacode/control-plane-flow/.github/workflows/#{name}@#{sha}
+    YAML
+
+    expect(older_versions).to eq(name => "5.2.0")
+    expect(pins.commit_sha?(name)).to be(true)
+  end
+
+  it "ignores app-owned workflows and files cpflow does not generate" do
+    write_workflow("on: push\n")
+    write_workflow("uses: shakacode/control-plane-flow/.github/workflows/x.yml@v1.0.0\n", name: "other.yml")
+
+    expect([pins.older, pins.newer, pins.unknown]).to all(be_empty)
+  end
+end

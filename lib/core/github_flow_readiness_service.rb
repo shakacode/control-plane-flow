@@ -33,6 +33,7 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     GithubFlowReadiness::Checks::BundlerVersion,
     GithubFlowReadiness::Checks::Dockerfile,
     GithubFlowReadiness::Checks::SqliteProduction,
+    GithubFlowReadiness::Checks::WorkflowVersions,
     GithubFlowReadiness::Checks::GemSources,
     GithubFlowReadiness::Checks::GemExactPins,
     GithubFlowReadiness::Checks::NpmExactPins

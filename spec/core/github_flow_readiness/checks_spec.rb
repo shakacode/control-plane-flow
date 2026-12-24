@@ -38,6 +38,41 @@ describe GithubFlowReadiness::Checks do
     end
   end
 
+  describe GithubFlowReadiness::Checks::WorkflowVersions do
+    def write_pin(name, ref)
+      path = playground.join(".github/workflows", name)
+      FileUtils.mkdir_p(path.dirname)
+      path.write("    uses: shakacode/control-plane-flow/.github/workflows/#{name}@#{ref}\n")
+    end
+
+    before { stub_const("Cpflow::VERSION", "6.4.0") }
+
+    it "warns about older and newer workflows without failing readiness" do
+      write_pin("cpflow-deploy-staging.yml", "v6.2.0")
+      write_pin("cpflow-help-command.yml", "v6.5.0")
+
+      results = described_class.new(service).call
+
+      expect(results.map(&:status)).to eq(%i[warn warn])
+      expect(results.first.message).to include("cpflow-deploy-staging.yml (6.2.0)", "cpflow update-github-actions")
+      expect(results.last.message).to include("cpflow-help-command.yml (6.5.0)", "Update the cpflow gem")
+    end
+
+    it "says so when it cannot tell the release" do
+      write_pin("cpflow-deploy-staging.yml", "a" * 40)
+
+      expect(described_class.new(service).call.map(&:status)).to eq([:info])
+    end
+
+    it "reports nothing when workflows are current or absent" do
+      expect(described_class.new(service).call).to be_empty
+
+      write_pin("cpflow-deploy-staging.yml", "v6.4.0")
+
+      expect(described_class.new(service).call).to be_empty
+    end
+  end
+
   describe GithubFlowReadiness::Checks::RubyVersion do
     def result_for(version)
       allow(service).to receive(:inferred_ruby_version)

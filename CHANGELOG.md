@@ -12,6 +12,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+### Changed
+
+- **`cpflow update-github-actions` now says which workflows are out of date.** It still keeps every workflow unless you name it, but it lists those that pin an older cpflow release than the installed gem and prints the command that replaces them. `bin/test-cpflow-github-flow` shows a warning too. When `--workflows` replaces a file, the command names it so you can reapply your own changes. [PR 579](https://github.com/shakacode/control-plane-flow/pull/579) by [Justin Gordon](https://github.com/justin808). Fixes [issue 576](https://github.com/shakacode/control-plane-flow/issues/576).
+
 ## [6.4.0] - 2026-12-23
 
 ### Added
