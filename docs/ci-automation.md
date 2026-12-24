@@ -236,7 +236,8 @@ names before building registry URLs, but embedded line breaks are rejected
 because they could change the target org name after normalization.
 
 Production promotion copies the exact image currently deployed on the selected
-staging workload. If that staging image is digest-pinned, the digest is used for
+staging workload. If that staging image has only a tag, promotion looks up its
+digest first and stops if Control Plane does not return one. The digest is used for
 the source copy while the production tag is derived from the tag portion. Staging tags must
 include a full lowercase 40-character Git commit SHA suffix (`_<commit>`),
 which is preserved in the new production tag. A staging image without that
@@ -246,11 +247,15 @@ Docker credentials, which preserves multi-architecture manifests, preserves
 single-platform manifest format when supported, and avoids pulling image layers
 onto the GitHub Actions runner.
 
-Promotion then deploys that copied production image by name with
-`cpflow deploy-image --image`, and runs the release script in the same image. A
-newer image pushed to the production app in the meantime is not deployed. After
+Promotion then deploys that copied production image by name and digest with
+`cpflow deploy-image --image APP:TAG@sha256:DIGEST`, and runs the release script
+in the same image. A newer image pushed to the production app in the meantime is
+not deployed. Control Plane allows an existing tag to be overwritten. If that
+happens to the new production tag before the deploy starts, promotion stops
+before the release script; if it happens later, the approved digest is still the
+one that runs. After
 the health check, promotion reads the image of each app workload. If one has a
-different image of the app, no longer exists, or ran an image of the app before
+different image or digest, no longer exists, or ran an image of the app before
 the deploy and no longer does, promotion fails and attempts rollback. If Control
 Plane cannot be read after a few tries, promotion still succeeds, and the run
 summary warns that the image is not verified on that workload. The summary
@@ -544,10 +549,10 @@ tag in `app:N_sha` form), `STAGING_COMMIT` (the full promoted commit SHA), and
 `PRODUCTION_ENDPOINT` (the URL reported by the health check). These names form
 the hook contract. Future versions may add variables.
 
-With a pre-deploy hook, promotion resolves a tag-only staging image to its
-digest before running the hook. The hooks and the image copy use that same
+Promotion resolves a tag-only staging image to its digest before the pre-deploy
+hook would run. The hooks and the image copy use that same
 pinned digest. If Control Plane cannot resolve a tag-only image to a digest,
-promotion stops before the hook runs. Buildx checks availability at copy time
+promotion stops there. Buildx checks availability at copy time
 and copies by digest even if the original tag is removed. After a successful
 pre-deploy hook, promotion checks the
 production container image references again. A change since the rollback state

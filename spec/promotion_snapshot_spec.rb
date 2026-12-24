@@ -38,7 +38,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
     expect(stdout).to include("Staging changed since the preview")
   end
 
-  it "pins a tag-only staging image before running a pre-deploy hook" do
+  it "pins a tag-only staging image, with or without a pre-deploy hook" do
     Dir.mktmpdir do |directory|
       cpln = File.join(directory, "cpln")
       tag, digest = image.split("@")
@@ -67,6 +67,19 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         "pinned_staging_image=#{image}", "post_deploy_hook_present=false",
         "rollback_cpln=#{cpln}", "promotion_cpflow=#{cpflow}"
       )
+
+      File.delete(output)
+      without_hook = extra_env.merge("PRE_DEPLOY_HOOK_PRESENT" => "false")
+      _, stderr, status = verify_snapshot(preview_image: tag, current_image: tag, baseline: sha,
+                                          production_image: "app:v1_#{sha}", **without_hook)
+      expect(status).to be_success, stderr
+      expect(File.readlines(output, chomp: true)).to include("pinned_staging_image=#{image}")
+
+      stdout, _, status = verify_snapshot(preview_image: tag, current_image: tag, baseline: sha,
+                                          production_image: "app:v1_#{sha}",
+                                          **without_hook, "CPLN_TOKEN_STAGING" => "rejected")
+      expect(status).not_to be_success
+      expect(stdout).to include("Could not read the digest of staging image '#{tag}'")
     end
   end
 
@@ -214,7 +227,9 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       script = promotion_step("copy-image").fetch("run")
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
       expect(status).to be_success, stderr
-      expect(File.readlines(output, chomp: true)).to contain_exactly("image=app:1_#{sha}", "staging_commit=#{sha}")
+      expect(File.readlines(output, chomp: true)).to contain_exactly(
+        "image=app:1_#{sha}", "pinned_image=app:1_#{sha}@#{image.split('@').last}", "staging_commit=#{sha}"
+      )
       expect(File).to exist(marker)
       FileUtils.rm_f(marker)
 
@@ -226,7 +241,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       tag_env = env.merge("STAGING_IMAGE" => image.split("@").first)
       stdout, _, status = Open3.capture3(tag_env, "bash", stdin_data: script)
       expect(status).not_to be_success
-      expect(stdout).to include("was not found in org")
+      expect(stdout).to include("is not pinned to a digest")
       expect(File).not_to exist(marker)
     end
   end
@@ -275,7 +290,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       env = {
         "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
         "CPLN_ORG_PRODUCTION" => "production", "PRODUCTION_APP_NAME" => "app",
-        "PRIMARY_WORKLOAD" => "rails", "PRODUCTION_IMAGE" => "app:2"
+        "PRIMARY_WORKLOAD" => "rails", "PRODUCTION_IMAGE" => "app:2@sha256:#{'a' * 64}"
       }
       script = promotion_step("verify-post-deploy-image").fetch("run")
       ready = { ready: true, readyLatest: true }
@@ -290,6 +305,12 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers }, status: ready)
       _, stderr, status = Open3.capture3(env, "bash", stdin_data: script)
       expect(status).to be_success, stderr
+
+      overwritten = [{ image: "/org/production/image/app:2@sha256:#{'b' * 64}" }]
+      env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: overwritten }, status: ready)
+      stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)
+      expect(status).not_to be_success
+      expect(stdout).to include("is not using the promoted image")
 
       env["LIVE_WORKLOAD"] = JSON.generate(spec: { containers: containers }, status: ready.merge(readyLatest: false))
       stdout, _, status = Open3.capture3(env, "bash", stdin_data: script)

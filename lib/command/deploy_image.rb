@@ -22,6 +22,7 @@ module Command
     LONG_DESCRIPTION = <<~DESC
       - Deploys the latest image to app workloads
       - Use `--image`/`-i` with `APP_NAME:TAG` to deploy that image instead of the latest one; it must exist and belong to the app
+      - Use `APP_NAME:TAG@sha256:DIGEST` to also require that exact image; the command stops before changing anything if the tag now has another digest
       - Use `--workload`/`-w` one or more times to deploy only selected app workloads
       - If `deploy_order` is configured and no `--workload` is provided, deploys ordered workload groups one at a time and waits for each group to be ready before continuing
       - Workloads listed in `app_workloads` but omitted from `deploy_order` deploy last as an implicit final group
@@ -39,6 +40,9 @@ module Command
       # Deploys a specific image, even if a newer one exists.
       cpflow deploy-image -a $APP_NAME --image $APP_NAME:123
 
+      # Deploys a specific image only if its tag has not been overwritten.
+      cpflow deploy-image -a $APP_NAME --image $APP_NAME:123@sha256:$DIGEST
+
       # Deploys only one app workload.
       cpflow deploy-image -a $APP_NAME -w node-renderer
 
@@ -54,7 +58,7 @@ module Command
       workload_data_by_name = app_workload_data(workload_names_to_deploy)
 
       bind_shared_secret_policy_grants(shared_secret_policy_grant_pairs)
-      run_release_script(release_script) if release_script
+      run_release_script(release_script, image) if release_script
       deploy_image(image, workload_data_by_name)
     end
 
@@ -192,23 +196,29 @@ module Command
     end
 
     def resolve_image_to_deploy
-      image = requested_image || cp.latest_image
+      image, pinned_digest = requested_image&.split("@") || cp.latest_image
       # Preserve the pre-existing fail-fast check so missing images are reported
       # before workloads are touched.
       image_details = fetch_image_details!(image)
 
-      return image unless config.use_digest_image_ref?
+      return image unless pinned_digest || config.use_digest_image_ref?
+
+      digest = image_digest!(image, image_details)
+      if pinned_digest && digest != pinned_digest
+        raise "Image '#{image}' now has digest '#{digest}' instead of '#{pinned_digest}', so its tag was overwritten."
+      end
 
       # Control Plane accepts the tagged digest form returned here; the image is always app:TAG here.
-      "#{image}@#{image_digest!(image, image_details)}"
+      "#{image}@#{digest}"
     end
 
     def requested_image
       image = config.options[:image]
       return if image.nil?
-      return image if image.match?(/\A#{Regexp.escape(config.app)}:\w[\w.-]*\z/)
+      return image if image.match?(/\A#{Regexp.escape(config.app)}:\w[\w.-]*(?:@sha256:[a-f0-9]{64})?\z/)
 
-      raise "--image '#{image}' must name an image of app '#{config.app}' as '#{config.app}:TAG', without a digest."
+      raise "--image '#{image}' must name an image of app '#{config.app}' as '#{config.app}:TAG' or " \
+            "'#{config.app}:TAG@sha256:DIGEST'."
     end
 
     def fetch_image_details!(image)
@@ -258,8 +268,8 @@ module Command
       raise "release_script must be configured when --run-release-phase is provided."
     end
 
-    def run_release_script(release_script)
-      run_command_in_image(release_script, image: requested_image || "latest", title: "release script")
+    def run_release_script(release_script, image)
+      run_command_in_image(release_script, image: requested_image ? image : "latest", title: "release script")
     end
   end
 end
