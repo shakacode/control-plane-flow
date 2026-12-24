@@ -205,7 +205,7 @@ module Command
 
       digest = image_digest!(image, image_details)
       if pinned_digest && digest != pinned_digest
-        raise "Image '#{image}' now has digest '#{digest}' instead of '#{pinned_digest}', so its tag was overwritten."
+        raise "Image '#{image}' has digest '#{digest}' instead of the requested '#{pinned_digest}'."
       end
 
       # Control Plane accepts the tagged digest form returned here; the image is always app:TAG here.

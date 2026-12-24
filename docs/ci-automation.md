@@ -541,7 +541,7 @@ Both hooks receive these environment variables.
 | `CPLN_ORG_STAGING`, `CPLN_ORG_PRODUCTION` | Normalized Control Plane organization names |
 | `STAGING_APP_NAME`, `PRODUCTION_APP_NAME` | Staging and production app names |
 | `WORKLOAD_NAMES`, `PRIMARY_WORKLOAD` | Comma-separated workload names and the primary workload name |
-| `STAGING_IMAGE` | Staging image in `name:tag[@digest]` form |
+| `STAGING_IMAGE` | Staging image in `name:tag@digest` form |
 | `CURRENT_PRODUCTION_IMAGE` | Raw production workload image reference captured before deployment |
 
 The post-deploy hook also receives `PRODUCTION_IMAGE` (the new production image
