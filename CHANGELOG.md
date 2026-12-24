@@ -14,7 +14,11 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ### Changed
 
-- **`cpflow update-github-actions` now says which workflows are out of date.** It still keeps every workflow unless you name it, but it lists those that pin an older cpflow release than the installed gem and prints the command that replaces them. `bin/test-cpflow-github-flow` shows a warning too. When `--workflows` replaces a file, the command names it so you can reapply your own changes. [PR 580](https://github.com/shakacode/control-plane-flow/pull/580) by [Justin Gordon](https://github.com/justin808). Fixes [issue 576](https://github.com/shakacode/control-plane-flow/issues/576).
+- **`cpflow update-github-actions` now says which workflows are out of date.** It still keeps every workflow unless you name it, but it lists those that pin an older cpflow release than the installed gem and prints the command that replaces them. `bin/test-cpflow-github-flow` shows a warning too. When `--workflows` replaces a file, the command names it so you can reapply your own changes. [PR 581](https://github.com/shakacode/control-plane-flow/pull/581) by [Justin Gordon](https://github.com/justin808). Fixes [issue 576](https://github.com/shakacode/control-plane-flow/issues/576).
+
+### Fixed
+
+- **`cpflow promote-app-from-upstream` deploys the image it copied.** It used to deploy whichever image was latest for the app, so a push between the copy and the deploy could release an image nobody promoted and run its release script. If the copied image cannot be determined, the command now stops without deploying. [PR 579](https://github.com/shakacode/control-plane-flow/pull/579) by [Justin Gordon](https://github.com/justin808). Fixes [issue 568](https://github.com/shakacode/control-plane-flow/issues/568).
 
 ## [6.4.0] - 2026-12-23
 
