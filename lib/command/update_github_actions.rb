@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "date"
 require "yaml"
 
 require_relative "staging_branch_validation"
@@ -249,7 +250,7 @@ module Command
     def parsed_staging_workflow_on
       return {} unless STAGING_WORKFLOW_PATH.file?
 
-      workflow = YAML.load_file(STAGING_WORKFLOW_PATH, aliases: true)
+      workflow = YAML.load_file(STAGING_WORKFLOW_PATH, permitted_classes: [Date, Time], aliases: true)
       workflow_on = workflow.is_a?(Hash) ? workflow["on"] || workflow[true] : nil
       workflow_on.is_a?(Hash) ? workflow_on : {}
     rescue Psych::SyntaxError => e
