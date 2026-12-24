@@ -66,6 +66,12 @@ describe WorkflowPins do
     end
   end
 
+  it "reads a workflow that contains dates and times" do
+    write_uses("v6.2.0\n    env: { DAY: 2025-01-01, AT: 2025-01-01T10:00:00Z }")
+
+    expect(older_versions).to eq("cpflow-deploy-review-app.yml" => "6.2.0")
+  end
+
   it "uses the oldest pin in a promotion workflow, including its checkout and action pins" do
     name = "cpflow-promote-staging-to-production.yml"
     write_workflow(<<~YAML, name: name)
@@ -84,7 +90,7 @@ describe WorkflowPins do
     YAML
 
     expect(older_versions).to eq(name => "5.2.0")
-    expect(pins.commit_sha?(name)).to be(true)
+    expect(pins).to be_commit_sha
   end
 
   it "ignores a ref that GitHub never runs" do

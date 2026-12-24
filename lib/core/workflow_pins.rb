@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "date"
 require "yaml"
 
 # Compares the cpflow release each generated workflow pins with the installed gem.
@@ -35,8 +36,8 @@ class WorkflowPins
     versions.select { |_name, version| version.nil? }.keys
   end
 
-  def commit_sha?(name)
-    pins.fetch(name).any? { |ref| ref.match?(FULL_COMMIT_SHA) }
+  def commit_sha?
+    pins.values.flatten.any? { |ref| ref.match?(FULL_COMMIT_SHA) }
   end
 
   private
@@ -63,7 +64,7 @@ class WorkflowPins
     return [] unless path.file?
 
     text = path.read(encoding: "UTF-8").scrub.gsub(LABELLED_SHA, '\1#\3\2')
-    workflow = YAML.safe_load(text, aliases: true)
+    workflow = YAML.safe_load(text, permitted_classes: [Date, Time], aliases: true)
     jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
     (jobs + jobs.flat_map { |job| hashes(job["steps"]) }).filter_map { |node| node_ref(node) }
   rescue Psych::Exception

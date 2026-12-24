@@ -183,7 +183,7 @@ module Command
       steps = []
       steps << replacement_step(names - staging) if (names - staging).any?
       steps << staging_step(staging) if staging.any?
-      steps << sha_pin_step if names.any? { |name| pins.commit_sha?(name) }
+      steps << sha_pin_step if pins.commit_sha?
       steps
     end
 

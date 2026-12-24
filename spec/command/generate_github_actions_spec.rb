@@ -558,11 +558,12 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         staging_workflow_path.delete
         pin_workflows("v6.2.0")
         current = help_workflow_path.read.gsub("v6.2.0", "v#{Cpflow::VERSION}")
-        help_workflow_path.write(current)
+        help_workflow_path.write(current.gsub("@v#{Cpflow::VERSION}", "@#{old_sha} # v#{Cpflow::VERSION}"))
         before = generated_tree_snapshot
+        output = update[:stderr]
+        arguments = printed_arguments(output)
 
-        arguments = printed_arguments(update[:stderr])
-
+        expect(output).to include("That repins every cpflow workflow")
         expect(arguments).to include("cpflow-deploy-review-app.yml")
         expect(arguments).not_to include("cpflow-deploy-staging.yml")
         expect(arguments).not_to include("cpflow-help-command.yml")
