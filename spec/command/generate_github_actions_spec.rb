@@ -572,7 +572,8 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       it "asks for the staging branch when it cannot infer one" do
         [
           staging_workflow_path.read.sub('["main", "master"]', '["develop", "hotfix"]'),
-          "#{staging_workflow_path.read}\non: [unbalanced\n"
+          "#{staging_workflow_path.read}\non: [unbalanced\n",
+          "#{staging_workflow_path.read}\nextra: *undefined_alias\n"
         ].each do |contents|
           staging_workflow_path.write(contents)
           pin_workflows("v6.2.0")
@@ -587,11 +588,27 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         end
       end
 
+      it "says to unset a ref override that would keep the old release" do
+        pin_workflows("v6.2.0")
+        stub_env("CPFLOW_GITHUB_ACTIONS_REF", "v6.2.0")
+
+        expect(update[:stderr]).to include("Unset CPFLOW_GITHUB_ACTIONS_REF first", "pins v6.2.0 instead")
+      end
+
       it "warns in the generated validator without failing it" do
+        %w[Gemfile bin/rails config/application.rb config.ru].each do |path|
+          FileUtils.mkdir_p(playground.join(path).dirname)
+          playground.join(path).write("")
+        end
+        playground.join(".ruby-version").write("3.4.6\n")
+        playground.join("Dockerfile").write("FROM ruby:3.4.6\n")
         pin_workflows("--version", "v6.2.0", old_sha)
         command = ["ruby", Cpflow.root_path.join("bin/cpflow").to_s]
-        stdout, = with_stubbed_actionlint { |env| Open3.capture3(env, test_cpflow_flow_path.to_s, *command) }
+        stdout, stderr, status = with_stubbed_actionlint do |env|
+          Open3.capture3(env, test_cpflow_flow_path.to_s, *command)
+        end
 
+        expect(status).to be_success, "#{stdout}\n#{stderr}"
         expect(stdout).to include("[WARN] Workflows older than the installed cpflow #{Cpflow::VERSION}")
       end
     end

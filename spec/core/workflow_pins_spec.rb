@@ -82,6 +82,20 @@ describe WorkflowPins do
     expect(pins.commit_sha?(name)).to be(true)
   end
 
+  it "ignores a ref that is only mentioned in a comment or a name" do
+    old = "shakacode/control-plane-flow/.github/workflows/cpflow-deploy-review-app.yml@v6.2.0"
+    write_workflow(<<~YAML)
+      name: Deploy # formerly #{old}
+      # uses: #{old}
+      jobs:
+        deploy:
+          name: replaces #{old}
+          uses: #{old.sub('v6.2.0', 'v6.4.0')}
+    YAML
+
+    expect(older_versions).to be_empty
+  end
+
   it "ignores app-owned workflows and files cpflow does not generate" do
     write_workflow("on: push\n")
     write_workflow("uses: shakacode/control-plane-flow/.github/workflows/x.yml@v1.0.0\n", name: "other.yml")

@@ -7,11 +7,11 @@
 # comment, so this reads the raw text.
 class WorkflowPins
   REF = /["']?(?<ref>[^\s"'#]+)["']?(?:[ \t]+#[ \t]*(?<label>\S+))?/
+  # Match only the keys that select what runs, so a ref mentioned in a comment doesn't count.
   PATTERNS = [
-    %r{shakacode/control-plane-flow/[^\s@]+@#{REF}},
-    %r{repository:[ \t]+["']?shakacode/control-plane-flow\b[^\n]*\n[ \t]+ref:[ \t]+#{REF}}
+    %r{^[ \t]*(?:-[ \t]+)?(?:uses|control_plane_flow_ref):[ \t]+["']?shakacode/control-plane-flow/[^\s@]+@#{REF}},
+    %r{^[ \t]*repository:[ \t]+["']?shakacode/control-plane-flow\b[^\n]*\n[ \t]+ref:[ \t]+#{REF}}
   ].freeze
-  COMMENT_LINE = /^[ \t]*#.*$/
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}\z/i
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
 
@@ -56,7 +56,7 @@ class WorkflowPins
   end
 
   def pins(name)
-    text = workflow_path(name).read(encoding: "UTF-8").scrub.gsub(COMMENT_LINE, "")
+    text = workflow_path(name).read(encoding: "UTF-8").scrub
     PATTERNS.flat_map { |pattern| text.scan(pattern) }
   end
 

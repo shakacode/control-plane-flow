@@ -186,6 +186,7 @@ module Command
     def replacement_notes(pins, names)
       notes = []
       notes << "Replace BRANCH with the branch that deploys staging." if staging_branch_needed?(names)
+      notes << "Unset CPFLOW_GITHUB_ACTIONS_REF first, or the command pins #{ref_override} instead." if ref_override
       if names.any? { |name| pins.commit_sha?(name) }
         notes << "The command pins the v#{Cpflow::VERSION} tag. To pin a commit SHA again, run " \
                  "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`."
@@ -193,9 +194,14 @@ module Command
       notes.map { |note| "\n#{note}" }.join
     end
 
+    def ref_override
+      ref = ENV.fetch("CPFLOW_GITHUB_ACTIONS_REF", "").strip
+      ref unless ref.empty? || ref == "v#{Cpflow::VERSION}"
+    end
+
     def staging_branch_needed?(names)
       names.include?(STAGING_WORKFLOW_PATH.basename.to_s) && !staging_branch_inferable?(existing_staging_branches)
-    rescue Psych::SyntaxError
+    rescue Psych::Exception
       true
     end
 
@@ -215,7 +221,7 @@ module Command
       end
 
       branches.first unless default_staging_branches?(branches)
-    rescue Psych::SyntaxError => e
+    rescue Psych::Exception => e
       Shell.abort(
         "Could not parse #{STAGING_WORKFLOW_PATH}: #{e.message}. " \
         "Pass --staging-branch BRANCH to explicitly replace its staging deployment branch."
