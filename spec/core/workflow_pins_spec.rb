@@ -115,20 +115,35 @@ describe WorkflowPins do
     expect(older_versions).to be_empty
   end
 
-  it "cannot tell the release of a SHA with conflicting labels" do
-    write_uses("#{sha} # v6.4.0\n    env:\n      ref: #{sha} # v6.2.0")
+  it "takes a SHA's release only from the pin that uses it" do
+    mentions = ["# uses: shakacode/control-plane-flow/x@", "env: { ref: ", "env:\n      ref: "]
+    { " # v6.4.0" => [0, 0], " # v6.2.0" => [1, 0], "" => [0, 1] }.each do |label, (older, unknown)|
+      mentions.product(["v6.2.0", "v6.4.0"]).each do |mention, other|
+        ending = mention.include?("{") ? " }" : ""
+        write_uses("#{sha}#{label}\n    #{mention}#{sha}#{ending} # #{other}")
+        result = described_class.new(root, installed: "6.4.0")
 
-    expect(pins.older).to be_empty
-    expect(pins.unknown).to eq(["cpflow-deploy-review-app.yml"])
+        expect([result.older.size, result.unknown.size]).to eq([older, unknown]), "#{label} #{mention} #{other}"
+      end
+    end
   end
 
-  it "takes a SHA's release from the line that uses it" do
-    { "v6.4.0" => "v6.2.0", "v6.2.0" => "v6.4.0" }.each do |used, mentioned|
-      write_uses("#{sha} # #{used}\n    # uses: shakacode/control-plane-flow/x@#{sha} # #{mentioned}")
+  it "reads the setup input of cpflow's own action" do
+    name = "cpflow-promote-staging-to-production.yml"
+    write_workflow(<<~YAML, name: name)
+      jobs:
+        promote-to-production:
+          steps:
+            - uses: actions/checkout@v7
+              with:
+                repository: shakacode/control-plane-flow
+                ref: "#{sha}" # v6.4.0
+            - uses: ./.cpflow/.github/actions/cpflow-setup-environment
+              with:
+                control_plane_flow_ref: shakacode/control-plane-flow/.github/workflows/#{name}@v6.2.0
+    YAML
 
-      older = described_class.new(root, installed: "6.4.0").older
-      expect(older.empty?).to be(used == "v6.4.0"), used
-    end
+    expect(older_versions).to eq(name => "6.2.0")
   end
 
   it "finds a checkout pin wherever its keys are" do
