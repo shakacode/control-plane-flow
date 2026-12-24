@@ -596,7 +596,8 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
 
         expect(result[:status]).to eq(0)
         expect(result[:stderr]).to include("- cpflow-deploy-review-app.yml (6.2.0)")
-        expect(result[:stderr]).not_to include("cpflow-deploy-staging.yml")
+        expect(result[:stderr]).to include("check them by hand: cpflow-deploy-staging.yml.")
+        expect(printed_arguments(result[:stderr])).not_to include("cpflow-deploy-staging.yml")
       end
 
       it "prints a command that wins over a ref override saved in .env" do

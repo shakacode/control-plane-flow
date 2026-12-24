@@ -166,6 +166,7 @@ module Command
 
     def report_outdated_workflows
       pins = WorkflowPins.new
+      report_unknown_workflows(pins.unknown)
       outdated = pins.older
       return if outdated.empty?
 
@@ -175,6 +176,12 @@ module Command
 
         #{replacement_steps(pins, outdated.keys).join("\n\n")}
       MESSAGE
+    end
+
+    def report_unknown_workflows(names)
+      return if names.empty?
+
+      Shell.warn("Could not tell which cpflow release these workflows pin, so check them by hand: #{names.join(', ')}.")
     end
 
     def replacement_steps(pins, names)

@@ -1206,8 +1206,9 @@ When a workflow pins an older release than the installed gem, the command lists
 it and prints the `--workflows` command that replaces it. Run that command;
 until you do, the app keeps running the old workflow. The version comes from the
 release tag, or from the `# vX.Y.Z` comment beside a commit SHA. A SHA without
-that comment can't be checked. `bin/test-cpflow-github-flow` prints the same
-warning through `cpflow github-flow-readiness`, but it doesn't fail on it.
+that comment can't be read, so the command asks you to check that workflow by
+hand. `bin/test-cpflow-github-flow` prints the same notices through
+`cpflow github-flow-readiness`, but it doesn't fail on them.
 
 You can also choose the wrappers yourself; see
 `cpflow update-github-actions --help` for the current interface:

@@ -67,12 +67,22 @@ class WorkflowPins
     path = @root_path.join(".github/workflows", name)
     return [] unless path.file?
 
-    text = path.read(encoding: "UTF-8").scrub.gsub(LABELLED_SHA, '\1\2\3#\4\2')
-    workflow = YAML.safe_load(text, permitted_classes: [Date, Time], aliases: true)
+    workflow = parse(path.read(encoding: "UTF-8").scrub)
     jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
     (jobs + jobs.flat_map { |job| hashes(job["steps"]) }).filter_map { |node| node_ref(node) }
   rescue Psych::Exception
     [""]
+  end
+
+  # Falls back to the original text, so joining labels can never make a readable file unreadable.
+  def parse(text)
+    load_yaml(text.gsub(LABELLED_SHA, '\1\2\3#\4\2'))
+  rescue Psych::SyntaxError
+    load_yaml(text)
+  end
+
+  def load_yaml(text)
+    YAML.safe_load(text, permitted_classes: [Date, Time], aliases: true)
   end
 
   def hashes(collection)

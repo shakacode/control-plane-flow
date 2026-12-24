@@ -26,13 +26,13 @@ Before generating anything:
   app boundary for this flow, stop and report that as a prerequisite instead of forcing the rollout.
 
 Generate the flow:
-- If `.github/workflows/cpflow-*.yml` files already exist, skip this section and follow the section
-  below on bumping the `cpflow` gem.
 - If `.controlplane/` is missing, run `cpflow generate`.
 - Treat the generated app names as the repo-name default and rename them only if the
   project needs a different prefix.
 - Then run `cpflow generate-github-actions` (or `cpflow generate-github-actions --staging-branch
-  BRANCH` when staging should deploy from a branch other than `main`/`master`).
+  BRANCH` when staging should deploy from a branch other than `main`/`master`). If
+  `.github/workflows/cpflow-*.yml` files already exist, don't run it: follow the section below on
+  bumping the `cpflow` gem instead, and still do the other steps here.
 - Keep review apps opt-in via `+review-app-deploy`.
 - Make sure any `STAGING_APP_BRANCH` repository variable is also present in the generated staging
   workflow's `on.push.branches` filter.
@@ -59,7 +59,8 @@ When bumping the `cpflow` gem in a downstream repo:
 - Replacement overwrites the named files: review the diff and reapply downstream customizations. If
   the repo pins commit SHAs, pin the new release's SHA with `bin/pin-cpflow-github-ref`, which
   repins every generated cpflow workflow.
-- Finish when `cpflow update-github-actions` lists no older workflows.
+- Finish when `cpflow update-github-actions` lists no older workflows. If it can't tell the release
+  of a workflow, check that workflow's pins by hand first.
 - A differing existing validator blocks all writes: preserve its downstream checks in executable
   `bin/test-cpflow-github-flow-custom`, then remove or rename the old generated validator before
   retrying.

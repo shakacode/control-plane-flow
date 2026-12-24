@@ -129,6 +129,12 @@ describe WorkflowPins do
     end
   end
 
+  it "reads a workflow whose multi-line value looks like a labelled ref" do
+    write_uses("v6.2.0\n    name: \"Snapshot\n      ref: #{sha} # v6.4.0 snapshot\"")
+
+    expect(older_versions).to eq("cpflow-deploy-review-app.yml" => "6.2.0")
+  end
+
   it "reads the label beside a quoted ref" do
     ['"', "'"].each do |quote|
       write_workflow("jobs:\n  a:\n    uses: #{quote}shakacode/control-plane-flow/x.yml@#{sha}#{quote} # v6.2.0\n")
