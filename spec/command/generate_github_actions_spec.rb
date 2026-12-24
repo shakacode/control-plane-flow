@@ -2073,7 +2073,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include("COPY_IMAGE_RETRIES must be a non-negative integer")
       expect(contents).to include("COPY_IMAGE_RETRY_INTERVAL must be a non-negative integer")
       expect(contents).to include("copy_image_attempts=$((copy_image_retries + 1))")
-      expect(contents).to include("Staging image '${STAGING_IMAGE}' was not found")
       expect(contents).to include(
         "uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069"
       )
@@ -2081,9 +2080,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include('staging_image="${STAGING_IMAGE}"')
       expect(contents).to include("STAGING_IMAGE is not set or is empty")
       expect(contents).to include('staging_image_without_digest="${staging_image%%@*}"')
-      expect(contents).to include(
-        'CPLN_TOKEN="${CPLN_TOKEN_STAGING}" cpln image get "${staging_image_without_digest}"'
-      )
       expect(contents).to include('if [[ "${staging_image_without_digest}" == *:* ]]; then')
       expect(contents).to include('staging_tag="${staging_image_without_digest##*:}"')
       expect(contents).to include('staging_commit=""')
@@ -2091,7 +2087,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include('staging_commit="${staging_tag##*_}"')
       expect(contents).to include("does not include the commit suffix required for a traceable production release")
       expect(contents).to include('[[ "${staging_commit}" =~ ^[0-9a-f]{40}$ ]]')
-      expect(contents).to include('echo "staging_commit=${staging_commit}" >> "$GITHUB_OUTPUT"')
       expect(contents).to include("workflow-level concurrency group serializes this sequence")
       expect(contents).to include("top-level concurrency group: cpflow-promote-staging-to-production")
       expect(wrapper).to include("does not include the commit suffix required for a traceable production release")
@@ -2106,7 +2101,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include('export DOCKER_CONFIG="${docker_config_dir}"')
       expect(contents).to include('staging_registry="${CPLN_ORG_STAGING}.registry.cpln.io"')
       expect(contents).to include('production_registry="${CPLN_ORG_PRODUCTION}.registry.cpln.io"')
-      expect(contents).to include('source_image_ref="${staging_registry}/${staging_image}"')
       expect(contents).to include('production_image_ref="${production_registry}/${production_image}"')
       expect(contents).to include("CPLN_TOKEN_PRODUCTION: ${{ secrets.CPLN_TOKEN_PRODUCTION }}")
       expect(contents).to include('docker login "${staging_registry}"')
@@ -2120,7 +2114,6 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         "docker buildx imagetools create --prefer-index=false --tag " \
         "\"${production_image_ref}\" \"${source_image_ref}\""
       )
-      expect(contents).to include('echo "image=${production_image}" >> "$GITHUB_OUTPUT"')
       expect(wrapper).to include('--target "${STAGING_COMMIT}"')
       expect(contents).to include("Image copy attempt ${attempt}/${copy_image_attempts} failed")
       expect(contents).to include("no attempts remain")

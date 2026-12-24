@@ -1250,7 +1250,6 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
   end
 
   describe "Promote staging to production workflows" do
-    # GitHub shows a deployment link only when the job environment reports a URL.
     it "pins, copies, deploys and checks the image the same way in both copies" do
       ids = %w[verify-preview copy-image deploy-production verify-deployed-images verify-post-deploy-image]
       reusable, generated = ["", "lib/github_flow_templates/"].map do |root|
@@ -1263,6 +1262,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(generated).to eq(reusable)
     end
 
+    # GitHub shows a deployment link only when the job environment reports a URL.
     {
       "reusable" => [".github/workflows/cpflow-promote-staging-to-production.yml",
                      "${{ inputs.production_environment }}"],

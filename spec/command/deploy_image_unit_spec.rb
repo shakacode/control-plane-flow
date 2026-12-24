@@ -385,7 +385,7 @@ describe Command::DeployImage do
           replaced = "sha256:#{'d' * 64}"
           allow(cp).to receive(:fetch_image_details).with(approved_image).and_return("digest" => replaced)
 
-          expect_failure_before_any_change(/now has digest '#{replaced}' instead of '#{digest}'/)
+          expect_failure_before_any_change(/has digest '#{replaced}' instead of the requested '#{digest}'/)
         end
       end
 
