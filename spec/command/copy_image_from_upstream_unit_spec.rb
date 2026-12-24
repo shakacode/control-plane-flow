@@ -54,5 +54,22 @@ describe Command::CopyImageFromUpstream do
       expect(cp).to have_received(:profile_switch).with("default")
       expect(cp).to have_received(:profile_delete).with("upstream-1234")
     end
+
+    it "returns the name of the image it pushed" do
+      allow(cp).to receive_messages(
+        latest_image: "upstream-app:9_abc123",
+        extract_image_commit: "abc123",
+        image_login: true,
+        image_pull: true,
+        image_tag: true,
+        image_push: true
+      )
+      allow(cp).to receive(:latest_image_next)
+        .with("test-app", "test-org", commit: "abc123").and_return("test-app:6_abc123")
+
+      expect(command.call).to eq("test-app:6_abc123")
+      expect(cp).to have_received(:image_push).with("test-org.registry.cpln.io/test-app:6_abc123")
+      expect(cp).to have_received(:profile_delete).with("upstream-1234")
+    end
   end
 end
