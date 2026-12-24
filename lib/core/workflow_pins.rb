@@ -14,8 +14,9 @@ class WorkflowPins
   # cpflow 6.0.0 kept copies of its actions in the caller's repository.
   CPFLOW_ACTIONS = ["./.cpflow/.github/actions/", "./.github/actions/cpflow-"].freeze
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}(?:#|\z)/i
+  # Matches only a complete value, quoted or not, so the changed text is still valid YAML.
   LABELLED_SHA = /
-    ^([ \t]*(?:-[ \t]+)?(?:uses|ref|control_plane_flow_ref):[ \t]+["']?[^\s"'\#]*\b[0-9a-f]{40})(["']?)
+    ^([ \t]*(?:-[ \t]+)?(?:uses|ref|control_plane_flow_ref):[ \t]+)(["']?)([^\s"'\#]*\b[0-9a-f]{40})\2
     [ \t]+\#[ \t]*(v[0-9a-z.-]+)(?:[ \t\r][^\n]*)?$
   /ix
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
@@ -66,7 +67,7 @@ class WorkflowPins
     path = @root_path.join(".github/workflows", name)
     return [] unless path.file?
 
-    text = path.read(encoding: "UTF-8").scrub.gsub(LABELLED_SHA, '\1#\3\2')
+    text = path.read(encoding: "UTF-8").scrub.gsub(LABELLED_SHA, '\1\2\3#\4\2')
     workflow = YAML.safe_load(text, permitted_classes: [Date, Time], aliases: true)
     jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
     (jobs + jobs.flat_map { |job| hashes(job["steps"]) }).filter_map { |node| node_ref(node) }

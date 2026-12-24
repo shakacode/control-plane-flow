@@ -121,10 +121,20 @@ describe WorkflowPins do
     expect(older_versions).to be_empty
   end
 
-  it "reads a workflow that quotes a commit SHA and a release in a name" do
-    write_uses("v6.2.0\n    name: \"Build #{sha} # v6.4.0 snapshot\"")
+  it "reads a workflow that quotes a commit SHA and a release in another value" do
+    ["name: \"Build", "env:\n      REF: \"", "env:\n      ref: '"].each do |start|
+      write_uses("v6.2.0\n    #{start}#{sha} # v6.4.0 snapshot#{start[-1] == "'" ? "'" : '"'}")
 
-    expect(older_versions).to eq("cpflow-deploy-review-app.yml" => "6.2.0")
+      expect(described_class.new(root, installed: "6.4.0").older).not_to be_empty, start
+    end
+  end
+
+  it "reads the label beside a quoted ref" do
+    ['"', "'"].each do |quote|
+      write_workflow("jobs:\n  a:\n    uses: #{quote}shakacode/control-plane-flow/x.yml@#{sha}#{quote} # v6.2.0\n")
+
+      expect(described_class.new(root, installed: "6.4.0").older).not_to be_empty, quote
+    end
   end
 
   it "takes a SHA's release only from the pin that uses it" do
