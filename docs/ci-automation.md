@@ -619,9 +619,8 @@ The standard path is:
    dictionaries exist in production. If production intentionally uses different
    environment variable names, set `ENV_PARITY_CHECK=false` to skip the parity
    check.
-10. Expect promotion to preserve the selected staging image reference. Digest
-   references are copied by digest, commit-suffixed tags keep the commit suffix,
-   and plain numeric tags remain valid.
+10. Expect promotion to copy the selected staging image by digest. The staging
+   tag must end in a full commit SHA, which the production tag keeps.
 11. Expect production health and rollback readiness polling to require Control
    Plane `status.ready` and `status.readyLatest` before checking the standard
    workload endpoint. If that endpoint is unavailable, as it can be on BYOK
