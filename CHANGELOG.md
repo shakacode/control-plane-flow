@@ -12,6 +12,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+### Fixed
+
+- **`cpflow promote-app-from-upstream` deploys the image it copied.** It used to deploy whichever image was latest for the app, so a push between the copy and the deploy could release an image nobody promoted and run its release script. If the copied image cannot be determined, the command now stops without deploying. [PR 579](https://github.com/shakacode/control-plane-flow/pull/579) by [Justin Gordon](https://github.com/justin808). Fixes [issue 568](https://github.com/shakacode/control-plane-flow/issues/568).
+
 ## [6.4.0] - 2026-12-23
 
 ### Added
