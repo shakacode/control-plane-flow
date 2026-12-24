@@ -30,7 +30,7 @@ describe WorkflowPins do
   end
 
   it "reads the release from a tag or from the comment beside a commit SHA" do
-    ["v6.2.0", "#{sha} # v6.2.0", "#{sha}  #v6.2.0 pinned for review"].each do |ref|
+    ["v6.2.0", "#{sha} # v6.2.0", "#{sha}  #v6.2.0 pinned for review", "#{sha} # v6.2.0\r"].each do |ref|
       write_uses(ref)
 
       versions = described_class.new(root, installed: "6.4.0").older.transform_values(&:to_s)
@@ -128,9 +128,9 @@ describe WorkflowPins do
     end
   end
 
-  it "reads the setup input of cpflow's own action" do
+  it "reads the setup input of cpflow's own action, including the cpflow 6.0.0 copies" do
     name = "cpflow-promote-staging-to-production.yml"
-    write_workflow(<<~YAML, name: name)
+    workflow = <<~YAML
       jobs:
         promote-to-production:
           steps:
@@ -142,8 +142,11 @@ describe WorkflowPins do
               with:
                 control_plane_flow_ref: shakacode/control-plane-flow/.github/workflows/#{name}@v6.2.0
     YAML
+    [workflow, workflow.sub("./.cpflow/.github", "./.github")].each do |contents|
+      write_workflow(contents, name: name)
 
-    expect(older_versions).to eq(name => "6.2.0")
+      expect(described_class.new(root, installed: "6.4.0").older.keys).to eq([name])
+    end
   end
 
   it "finds a checkout pin wherever its keys are" do

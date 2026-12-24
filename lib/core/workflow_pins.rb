@@ -10,9 +10,10 @@ require "yaml"
 class WorkflowPins
   REPOSITORY = "shakacode/control-plane-flow"
   REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@(.+)\z}
-  CPFLOW_ACTION = "./.cpflow/.github/actions/"
+  # cpflow 6.0.0 kept copies of its actions in the caller's repository.
+  CPFLOW_ACTIONS = ["./.cpflow/.github/actions/", "./.github/actions/cpflow-"].freeze
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}(?:#|\z)/i
-  LABELLED_SHA = /\b([0-9a-f]{40})(["']?)[ \t]+#[ \t]*(v[0-9A-Za-z.-]+)(?:[ \t][^\n]*)?$/i
+  LABELLED_SHA = /\b([0-9a-f]{40})(["']?)[ \t]+#[ \t]*(v[0-9A-Za-z.-]+)(?:[ \t\r][^\n]*)?$/i
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
 
   def initialize(root_path = Dir.pwd, installed: Cpflow::VERSION)
@@ -80,7 +81,7 @@ class WorkflowPins
     inputs = node["with"].is_a?(Hash) ? node["with"] : {}
     return inputs["ref"].to_s if uses.start_with?("actions/checkout@") && inputs["repository"] == REPOSITORY
 
-    uses = inputs["control_plane_flow_ref"].to_s if uses.start_with?(CPFLOW_ACTION)
+    uses = inputs["control_plane_flow_ref"].to_s if uses.start_with?(*CPFLOW_ACTIONS)
     uses[REUSABLE_REF, 1]
   end
 
