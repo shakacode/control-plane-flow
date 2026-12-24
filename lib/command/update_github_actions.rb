@@ -171,11 +171,30 @@ module Command
       Shell.warn(<<~MESSAGE)
         These workflows still run an older cpflow than the installed #{Cpflow::VERSION}:
         #{outdated.map { |name, version| "- #{name} (#{version})" }.join("\n")}
-        To update them, run this command, then review the diff and reapply your own changes:
 
-          #{replacement_command(outdated.keys)}
-        #{replacement_notes(pins, outdated.keys)}
+        #{replacement_steps(pins, outdated.keys).join("\n\n")}
       MESSAGE
+    end
+
+    def replacement_steps(pins, names)
+      staging = names & [STAGING_WORKFLOW_PATH.basename.to_s]
+      staging = [] if staging.any? && staging_branch_inferable?(existing_staging_branches)
+
+      steps = []
+      steps << replacement_step(names - staging) if (names - staging).any?
+      steps << staging_step(staging) if staging.any?
+      steps << sha_pin_step if names.any? { |name| pins.commit_sha?(name) }
+      steps
+    end
+
+    def replacement_step(names)
+      "To update them, run this command, then review the diff and reapply your own changes:\n\n  " \
+        "#{replacement_command(names)}"
+    end
+
+    def staging_step(names)
+      "cpflow can't infer which branch deploys staging. Add that branch to the end of this command:\n\n  " \
+        "#{replacement_command(names)} --staging-branch"
     end
 
     # An override from the shell or `.env` would pin its own release again, so the command
@@ -185,25 +204,14 @@ module Command
       "#{override}cpflow update-github-actions --workflows #{names.join(' ')}"
     end
 
-    def replacement_notes(pins, names)
-      notes = []
-      if staging_branch_needed?(names)
-        notes << "Add `--staging-branch` with the branch that deploys staging; cpflow can't infer it here."
-      end
-      if names.any? { |name| pins.commit_sha?(name) }
-        notes << "The command pins the v#{Cpflow::VERSION} tag. To pin a commit SHA again, run " \
-                 "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`. " \
-                 "That repins every cpflow workflow, not only these."
-      end
-      notes.map { |note| "\n#{note}" }.join
+    def sha_pin_step
+      "This pins the v#{Cpflow::VERSION} tag. To pin a commit SHA again, run " \
+        "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`. " \
+        "That repins every cpflow workflow, not only these."
     end
 
     def ref_override?
       !["", "v#{Cpflow::VERSION}"].include?(ENV.fetch("CPFLOW_GITHUB_ACTIONS_REF", "").strip)
-    end
-
-    def staging_branch_needed?(names)
-      names.include?(STAGING_WORKFLOW_PATH.basename.to_s) && !staging_branch_inferable?(existing_staging_branches)
     end
 
     def print_post_update_message

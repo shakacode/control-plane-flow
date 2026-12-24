@@ -12,7 +12,7 @@ class WorkflowPins
   REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@(.+)\z}
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}\z/i
   LABELLED_SHA = /
-    ^[ \t]*(?:-[ \t]+)?(?:uses|ref|control_plane_flow_ref):[^\n\#]*
+    ^[ \t]*(?:-[ \t]+)?(?:uses|ref):[^\n\#]*
     \b([0-9a-f]{40})["']?[ \t]+\#[ \t]*(\S+)
   /ix
   RELEASE_TAG = /\Av(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?)\z/
@@ -49,17 +49,23 @@ class WorkflowPins
   # A file is as old as its oldest pin. Workflows without a cpflow pin belong to the app.
   def versions
     @versions ||= workflow_names.reject { |name| pins(name).empty? }.to_h do |name|
-      labels = text(name).scan(LABELLED_SHA).to_h
+      labels = sha_labels(name)
       [name, pins(name).filter_map { |ref| release(labels.fetch(ref, ref)) }.min]
     end
+  end
+
+  # A SHA has one release, so one with conflicting labels has no known release.
+  def sha_labels(name)
+    pairs = text(name).scan(LABELLED_SHA).uniq
+    pairs.to_h.select { |sha, _label| pairs.map(&:first).one?(sha) }
   end
 
   def workflow_names
     Command::GenerateGithubActions.workflow_names.select { |name| workflow_path(name).file? }
   end
 
-  # Reads only where a workflow uses a cpflow ref: a job's or step's `uses`, the checkout of
-  # cpflow's source, and the setup input.
+  # Reads only the refs that select what runs: a job's or step's `uses`, and the checkout of
+  # cpflow's source.
   def pins(name)
     workflow = YAML.safe_load(text(name), aliases: true)
     jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
@@ -75,10 +81,10 @@ class WorkflowPins
 
   def node_pins(node)
     inputs = node["with"].is_a?(Hash) ? node["with"] : {}
-    refs = [node["uses"], inputs["control_plane_flow_ref"]].filter_map { |value| value.to_s[REUSABLE_REF, 1] }
-    checkout = node["uses"].to_s.start_with?("actions/checkout@")
-    refs << inputs["ref"].to_s if checkout && inputs["repository"] == REPOSITORY
-    refs
+    uses = node["uses"].to_s
+    return [inputs["ref"].to_s] if uses.start_with?("actions/checkout@") && inputs["repository"] == REPOSITORY
+
+    [uses[REUSABLE_REF, 1]].compact
   end
 
   def text(name)

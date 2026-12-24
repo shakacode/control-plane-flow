@@ -109,9 +109,17 @@ describe WorkflowPins do
               with:
                 repository: shakacode/control-plane-flow
                 ref: v6.2.0
+                control_plane_flow_ref: #{old}
     YAML
 
     expect(older_versions).to be_empty
+  end
+
+  it "cannot tell the release of a SHA with conflicting labels" do
+    write_uses("#{sha} # v6.4.0\n    env:\n      ref: #{sha} # v6.2.0")
+
+    expect(pins.older).to be_empty
+    expect(pins.unknown).to eq(["cpflow-deploy-review-app.yml"])
   end
 
   it "takes a SHA's release from the line that uses it" do

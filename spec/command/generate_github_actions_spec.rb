@@ -569,18 +569,32 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
         expect(generated_tree_snapshot).to eq(before)
       end
 
-      it "asks for the staging branch when it cannot infer one" do
+      it "asks for the staging branch separately when it cannot infer one" do
         staging_workflow_path.write(staging_workflow_path.read.sub('["main", "master"]', '["develop", "hotfix"]'))
         pin_workflows("v6.2.0")
-        output = update[:stderr]
-        arguments = printed_arguments(output)
-        before = generated_tree_snapshot
+        arguments = printed_arguments(update[:stderr])
 
-        expect(output).to include("Add `--staging-branch` with the branch that deploys staging")
-        expect(update(*arguments)[:status]).not_to eq(0)
-        expect(generated_tree_snapshot).to eq(before)
-        expect(update(*arguments, "--staging-branch", "develop")[:status]).to eq(0)
+        expect(arguments).not_to include("cpflow-deploy-staging.yml")
+        expect(update(*arguments)[:status]).to eq(0)
+        expect(staging_workflow_path.read).to include('["develop", "hotfix"]')
+
+        staging_arguments = printed_arguments(update[:stderr])
+
+        expect(staging_arguments).to eq(%w[--workflows cpflow-deploy-staging.yml --staging-branch])
+        expect(update(*staging_arguments)[:status]).not_to eq(0)
+        expect(update(*staging_arguments, "develop")[:status]).to eq(0)
         expect(update[:stderr]).to be_empty
+      end
+
+      it "still reports other workflows when the staging workflow is not valid YAML" do
+        pin_workflows("v6.2.0")
+        staging_workflow_path.write("on: [unbalanced\n")
+
+        result = update
+
+        expect(result[:status]).to eq(0)
+        expect(result[:stderr]).to include("- cpflow-deploy-review-app.yml (6.2.0)")
+        expect(result[:stderr]).not_to include("cpflow-deploy-staging.yml")
       end
 
       it "prints a command that wins over a ref override saved in .env" do
