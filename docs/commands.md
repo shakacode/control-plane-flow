@@ -156,6 +156,7 @@ cpflow delete -a $APP_NAME -w $WORKLOAD_NAME
 
 - Deploys the latest image to app workloads
 - Use `--image`/`-i` with `APP_NAME:TAG` to deploy that image instead of the latest one; it must exist and belong to the app
+- Use `APP_NAME:TAG@sha256:DIGEST` to also require that exact image; the command stops before changing anything if the tag now has another digest
 - Use `--workload`/`-w` one or more times to deploy only selected app workloads
 - If `deploy_order` is configured and no `--workload` is provided, deploys ordered workload groups one at a time and waits for each group to be ready before continuing
 - Workloads listed in `app_workloads` but omitted from `deploy_order` deploy last as an implicit final group
@@ -171,6 +172,9 @@ cpflow deploy-image -a $APP_NAME
 
 # Deploys a specific image, even if a newer one exists.
 cpflow deploy-image -a $APP_NAME --image $APP_NAME:123
+
+# Deploys a specific image only if its tag has not been overwritten.
+cpflow deploy-image -a $APP_NAME --image $APP_NAME:123@sha256:$DIGEST
 
 # Deploys only one app workload.
 cpflow deploy-image -a $APP_NAME -w node-renderer

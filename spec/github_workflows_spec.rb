@@ -1250,6 +1250,18 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
   end
 
   describe "Promote staging to production workflows" do
+    it "pins, copies, deploys and checks the image the same way in both copies" do
+      ids = %w[verify-preview copy-image deploy-production verify-deployed-images verify-post-deploy-image]
+      reusable, generated = ["", "lib/github_flow_templates/"].map do |root|
+        path = File.expand_path("../#{root}.github/workflows/cpflow-promote-staging-to-production.yml", __dir__)
+        steps = YAML.safe_load_file(path, aliases: true).dig("jobs", "promote-to-production", "steps")
+        steps.select { |step| ids.include?(step["id"]) }.map { |step| step.values_at("id", "env", "run") }
+      end
+
+      expect(reusable.map(&:first)).to eq(ids)
+      expect(generated).to eq(reusable)
+    end
+
     # GitHub shows a deployment link only when the job environment reports a URL.
     {
       "reusable" => [".github/workflows/cpflow-promote-staging-to-production.yml",
@@ -1370,7 +1382,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           expect(readiness.fetch("run")).to include('"$ROLLBACK_CPLN" workload get')
         end
 
-        it "deploys the copied image by name instead of the latest image" do
+        it "deploys the copied image by name and digest instead of the latest image" do
           deploy = steps.find { |step| step["id"] == "deploy-production" }
           Dir.mktmpdir do |directory|
             args_path = File.join(directory, "args")
@@ -1382,21 +1394,28 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
               "GITHUB_OUTPUT" => File.join(directory, "output"),
               "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
-              "PRODUCTION_IMAGE" => "app:2_abc", "RELEASE_PHASE_FLAG" => "--run-release-phase"
+              "PRODUCTION_IMAGE" => "app:2_abc@sha256:123", "RELEASE_PHASE_FLAG" => "--run-release-phase"
             }
             _stdout, stderr, result = Open3.capture3(env, "bash", "-c", deploy.fetch("run"))
 
             expect(result).to be_success, stderr
             expect(File.readlines(args_path, chomp: true)).to eq(
-              %w[deploy-image -a app --image app:2_abc --run-release-phase --org production --verbose]
+              %w[deploy-image -a app --image app:2_abc@sha256:123 --run-release-phase --org production --verbose]
             )
-            expect(deploy.dig("env", "PRODUCTION_IMAGE")).to eq("${{ steps.copy-image.outputs.image }}")
+          end
+        end
+
+        it "passes the copied digest to the deploy and to both image checks" do
+          %w[deploy-production verify-deployed-images verify-post-deploy-image].each do |id|
+            step = steps.find { |entry| entry["id"] == id }
+            expect(step.dig("env", "PRODUCTION_IMAGE")).to eq("${{ steps.copy-image.outputs.pinned_image }}")
           end
         end
 
         context "when verifying the deployed production images" do
           let(:verify) { steps.find { |step| step["id"] == "verify-deployed-images" } }
-          let(:promoted) { ["/org/production/image/app:2"] }
+          let(:promoted_image) { "app:2@sha256:#{'a' * 64}" }
+          let(:promoted) { ["/org/production/image/#{promoted_image}"] }
 
           # `live` holds each workload's images after the deploy. `reads` holds commands that replace a workload's
           # first reads. Every workload ran an app image before the deploy, except those in `other`.
@@ -1426,7 +1445,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               env = {
                 "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
                 "GITHUB_OUTPUT" => output, "PRODUCTION_APP_NAME" => "app", "CPLN_ORG_PRODUCTION" => "production",
-                "ROLLBACK_STATE" => JSON.generate(captured), "PRODUCTION_IMAGE" => "app:2"
+                "ROLLBACK_STATE" => JSON.generate(captured), "PRODUCTION_IMAGE" => promoted_image
               }
               stdout, stderr, result = Open3.capture3(env, "bash", "-c", verify.fetch("run"))
               [stdout + stderr, result, File.exist?(output) ? File.read(output) : ""]
@@ -1434,13 +1453,12 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
           end
 
           it "reports the live image, including its digest, and skips workloads that never ran an app image" do
-            live = "app:2@sha256:#{'a' * 64}"
             log, result, output = verify_images(
-              { "rails" => ["redis:7", "/org/production/image/#{live}"], "redis" => ["redis:7"] }, other: ["redis"]
+              { "rails" => ["redis:7", *promoted], "redis" => ["redis:7"] }, other: ["redis"]
             )
 
             expect(result).to be_success, log
-            expect(output).to eq("image=#{live}\nunverified=\n")
+            expect(output).to eq("image=#{promoted_image}\nunverified=\n")
           end
 
           it "fails when a workload runs a different app image, even if another cannot be read" do
@@ -1450,17 +1468,18 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
             )
 
             expect(result).not_to be_success
-            expect(log).to include("'worker' is set to 'app:3' instead of the promoted image 'app:2'")
+            expect(log).to include("'worker' is set to 'app:3' instead of the promoted image '#{promoted_image}'")
             expect(output).to be_empty
           end
 
-          it "fails when workloads use the promoted tag with different digests" do
-            digests = %w[a b].map { |digit| "app:2@sha256:#{digit * 64}" }
-            log, result, output = verify_images({ "rails" => [digests.first], "worker" => [digests.last] })
+          { "another" => "@sha256:#{'b' * 64}", "no" => "" }.each do |kind, digest|
+            it "fails when a workload uses the promoted tag with #{kind} digest" do
+              log, result, output = verify_images({ "rails" => promoted, "worker" => ["app:2#{digest}"] })
 
-            expect(result).not_to be_success
-            expect(log).to include("Production workloads are set to different images")
-            expect(output).to be_empty
+              expect(result).not_to be_success
+              expect(log).to include("'worker' is set to 'app:2#{digest}' instead of the promoted image")
+              expect(output).to be_empty
+            end
           end
 
           it "fails when any workload was deleted" do
@@ -1479,7 +1498,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               log, result, output = verify_images({ "rails" => promoted, "worker" => images })
 
               expect(result).not_to be_success
-              expect(log).to include("'worker' is set to 'none' instead of the promoted image 'app:2'")
+              expect(log).to include("'worker' is set to 'none' instead of the promoted image '#{promoted_image}'")
               expect(output).to be_empty
             end
           end
@@ -1495,13 +1514,13 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
               live = { "rails" => promoted, "worker" => promoted }
               log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 4 })
               expect(result).to be_success, log
-              expect(output).to eq("image=app:2\nunverified=\n")
+              expect(output).to eq("image=#{promoted_image}\nunverified=\n")
 
               log, result, output = verify_images(live, reads: { "worker" => [bad_read] * 5 })
               expect(result).to be_success, log
               expect(log).to include("::warning::Could not read production workload 'worker'")
               expect(log).not_to include("private")
-              expect(output).to eq("image=app:2\nunverified=worker\n")
+              expect(output).to eq("image=#{promoted_image}\nunverified=worker\n")
             end
           end
 

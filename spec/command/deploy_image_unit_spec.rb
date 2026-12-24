@@ -362,6 +362,31 @@ describe Command::DeployImage do
 
         expect(cp).to have_received(:workload_set_image_ref)
           .with("frontend", container: "rails", image: "#{approved_image}@#{digest}")
+        expect(Cpflow::Cli).to have_received(:start)
+          .with(array_including("run", "--image", "#{approved_image}@#{digest}"))
+      end
+
+      context "when the image is pinned to a digest" do
+        let(:digest) { "sha256:#{'c' * 64}" }
+        let(:requested_image) { "#{approved_image}@#{digest}" }
+
+        it "uses the pinned image for the release script and the workloads" do
+          allow(cp).to receive(:fetch_image_details).with(approved_image).and_return("digest" => digest)
+
+          command.call
+
+          expect(Cpflow::Cli).to have_received(:start)
+            .with(["run", "-a", "test-app", "--image", requested_image, "--", "bundle exec rails db:migrate"])
+          expect(cp).to have_received(:workload_set_image_ref)
+            .with("frontend", container: "rails", image: requested_image).once
+        end
+
+        it "fails before any change when the tag was overwritten" do
+          replaced = "sha256:#{'d' * 64}"
+          allow(cp).to receive(:fetch_image_details).with(approved_image).and_return("digest" => replaced)
+
+          expect_failure_before_any_change(/has digest '#{replaced}' instead of the requested '#{digest}'/)
+        end
       end
 
       it "fails before any change when the named image does not exist" do
@@ -372,7 +397,8 @@ describe Command::DeployImage do
 
       [
         "other-app:5", "test-app-2:5", "/org/other-org/image/test-app:5",
-        "test-app", "test-app:", "test-app:../5", "test-app:5@sha256:#{'a' * 64}", "test-app:5\nx", "latest", ""
+        "test-app", "test-app:", "test-app:../5", "test-app:5\nx", "latest", "",
+        "test-app:5@sha256:abc", "other-app:5@sha256:#{'a' * 64}"
       ].each do |invalid_image|
         context "when the image is #{invalid_image.inspect}" do
           let(:requested_image) { invalid_image }
