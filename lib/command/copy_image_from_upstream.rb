@@ -42,6 +42,9 @@ module Command
       fetch_app_image_url
       pull_image_from_upstream
       push_image_to_app
+
+      # `promote-app-from-upstream` deploys this image; looking up the latest one could find a newer push.
+      @app_image
     ensure
       cp.profile_switch("default")
       delete_upstream_profile
@@ -89,8 +92,8 @@ module Command
     def fetch_app_image_url
       step("Fetching app image URL") do
         cp.profile_switch("default")
-        app_image = cp.latest_image_next(config.app, config.org, commit: @commit)
-        @app_image_url = "#{config.org}.registry.cpln.io/#{app_image}"
+        @app_image = cp.latest_image_next(config.app, config.org, commit: @commit)
+        @app_image_url = "#{config.org}.registry.cpln.io/#{@app_image}"
       end
     end
 
