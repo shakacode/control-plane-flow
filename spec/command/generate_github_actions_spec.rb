@@ -538,7 +538,7 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
 
       it "prints a command that brings every workflow up to date" do
         staging = staging_workflow_path.read.sub('["main", "master"]', '["develop"]')
-        staging_workflow_path.write("#{staging}\nenv: { DAY: 2025-01-01 }\n")
+        staging_workflow_path.write("#{staging}\nenv:\n  DAY: 2025-01-01\n  DISPLAY: :99\n")
         pin_workflows("--version", "v6.2.0", old_sha)
 
         output = update[:stderr]

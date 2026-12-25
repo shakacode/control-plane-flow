@@ -258,7 +258,7 @@ module Command
     def parsed_staging_workflow_on
       return {} unless STAGING_WORKFLOW_PATH.file?
 
-      workflow = YAML.load_file(STAGING_WORKFLOW_PATH, permitted_classes: [Date, Time], aliases: true)
+      workflow = YAML.load_file(STAGING_WORKFLOW_PATH, permitted_classes: [Date, Symbol, Time], aliases: true)
       workflow_on = workflow.is_a?(Hash) ? workflow["on"] || workflow[true] : nil
       workflow_on.is_a?(Hash) ? workflow_on : {}
     rescue Psych::SyntaxError => e

@@ -67,8 +67,8 @@ describe WorkflowPins do
     end
   end
 
-  it "reads a workflow that contains dates and times" do
-    write_uses("v6.2.0\n    env: { DAY: 2025-01-01, AT: 2025-01-01T10:00:00Z }")
+  it "reads a workflow that contains dates, times and symbols" do
+    write_uses("v6.2.0\n    env:\n      DAY: 2025-01-01\n      AT: 2025-01-01T10:00:00Z\n      DISPLAY: :99")
 
     expect(older_versions).to eq("cpflow-deploy-review-app.yml" => "6.2.0")
   end

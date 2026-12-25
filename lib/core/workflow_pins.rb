@@ -83,7 +83,7 @@ class WorkflowPins
   end
 
   def load_yaml(text)
-    YAML.safe_load(text, permitted_classes: [Date, Time], aliases: true)
+    YAML.safe_load(text, permitted_classes: [Date, Symbol, Time], aliases: true)
   end
 
   def hashes(collection)
