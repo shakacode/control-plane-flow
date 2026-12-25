@@ -1221,10 +1221,13 @@ bundle exec cpflow update-github-actions --workflows \
 ```
 
 Each selected wrapper is replaced in full with the installed gem's template
-and release tag, or the ref in `CPFLOW_GITHUB_ACTIONS_REF` when that is set. The command names each file whose contents changed. Review the
-diff and reapply downstream changes before committing. If you pin commit SHAs,
-run `bin/pin-cpflow-github-ref` again. Unselected wrappers keep their refs: preservation is not evidence
-that old wrappers are compatible with the new release. Migrate wrapper
+and release tag, or the ref in `CPFLOW_GITHUB_ACTIONS_REF` when that is set. The
+command names each file whose contents changed. Review the diff and reapply
+downstream changes before committing. The command leaves unselected wrappers and
+their refs alone, but that is not evidence that old wrappers are compatible with
+the new release. If you pin commit SHAs, run `bin/pin-cpflow-github-ref` again.
+Unlike the update command, it repins every `cpflow-*.yml` workflow, including
+unselected wrappers and your own, so review the diff again. Migrate wrapper
 contracts and source pins together, then run the validator in the same PR.
 For a selected staging wrapper, a single existing push branch or the default
 main/master pair can be inferred. Missing, malformed, or ambiguous branch
