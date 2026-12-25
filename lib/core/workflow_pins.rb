@@ -12,7 +12,7 @@ class WorkflowPins
   REPOSITORY = "shakacode/control-plane-flow"
   REUSABLE_REF = %r{\A#{REPOSITORY}/[^@]+@(.+)\z}
   # cpflow 6.0.0 kept copies of its actions in the caller's repository.
-  CPFLOW_ACTIONS = ["./.cpflow/.github/actions/", "./.github/actions/cpflow-"].freeze
+  CPFLOW_ACTION = %r{\A\./(?:\.cpflow/\.github/actions/|\.github/actions/cpflow-)}
   FULL_COMMIT_SHA = /\A[0-9a-f]{40}(?:#|\z)/i
   # Matches only a complete value, quoted or not, so the changed text is still valid YAML.
   LABELLED_SHA = /
@@ -35,9 +35,10 @@ class WorkflowPins
     known.select { |_name, version| version > @installed }
   end
 
-  # Workflows whose release can't be read: a bare SHA, a branch, or a file that isn't valid YAML.
+  # Workflows with a pin whose release can't be read: a bare SHA, a branch, or invalid YAML.
+  # Leaves out older ones, because replacing those fixes every pin in the file.
   def unknown
-    versions.select { |_name, version| version.nil? }.keys
+    versions.select { |_name, releases| releases.include?(nil) }.keys - older.keys
   end
 
   def commit_sha?
@@ -46,13 +47,13 @@ class WorkflowPins
 
   private
 
+  # A file is as old as its oldest readable pin.
   def known
-    versions.compact
+    versions.transform_values { |releases| releases.compact.min }.compact
   end
 
-  # A file is as old as its oldest pin.
   def versions
-    @versions ||= pins.transform_values { |refs| refs.filter_map { |ref| release(ref) }.min }
+    @versions ||= pins.transform_values { |refs| refs.map { |ref| release(ref) } }
   end
 
   # Workflows without a cpflow pin belong to the app.
@@ -92,12 +93,26 @@ class WorkflowPins
 
   # The ref a job or step takes from cpflow, or nil when it takes none.
   def node_ref(node)
-    uses = node["uses"].to_s
     inputs = node["with"].is_a?(Hash) ? node["with"] : {}
-    return inputs["ref"].to_s if uses.start_with?("actions/checkout@") && inputs["repository"] == REPOSITORY
+    case node["uses"]
+    when %r{\Aactions/checkout@} then checkout_ref(inputs)
+    when CPFLOW_ACTION then reusable_ref(inputs["control_plane_flow_ref"])
+    else reusable_ref(node["uses"])
+    end
+  end
 
-    uses = inputs["control_plane_flow_ref"].to_s if uses.start_with?(*CPFLOW_ACTIONS)
-    uses[REUSABLE_REF, 1]
+  # An empty ref can't be read, so its workflow is reported. Another type is never converted to
+  # text: nested YAML aliases can expand a small file into gigabytes.
+  def checkout_ref(inputs)
+    return unless inputs["repository"] == REPOSITORY
+
+    inputs["ref"].is_a?(String) ? inputs["ref"] : ""
+  end
+
+  def reusable_ref(value)
+    return if value.nil?
+
+    value.is_a?(String) ? value[REUSABLE_REF, 1] : ""
   end
 
   def release(ref)

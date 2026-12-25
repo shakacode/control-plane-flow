@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "pathname"
+require "timeout"
 require "tmpdir"
 
 describe WorkflowPins do
@@ -204,6 +205,32 @@ describe WorkflowPins do
 
       expect([unreadable.older, unreadable.newer]).to all(be_empty), contents
       expect(unreadable.unknown).to eq(["cpflow-deploy-review-app.yml"]), contents
+    end
+  end
+
+  it "still reports an unreadable pin beside a readable one" do
+    { "v6.4.0" => [[], true], "v6.5.0" => [[], true], "v6.2.0" => [["6.2.0"], false] }.each do |ref, (older, unknown)|
+      write_uses("#{ref}\n  preview:\n    uses: shakacode/control-plane-flow/x.yml@#{sha}")
+      result = described_class.new(root, installed: "6.4.0")
+
+      expect(result.older.values.map(&:to_s)).to eq(older), ref
+      expect(result.unknown.any?).to be(unknown), ref
+    end
+  end
+
+  it "reports a pin that isn't text as unreadable without expanding it" do
+    # Each level doubles the text, so converting this value to a string would never finish.
+    levels = (1..60).map { |level| "a#{level}: &a#{level} [*a#{level - 1}, *a#{level - 1}]\n" }.join
+    steps = [
+      "- uses: *a60",
+      "- { uses: actions/checkout@v7, with: { repository: shakacode/control-plane-flow, ref: *a60 } }",
+      "- { uses: ./.cpflow/.github/actions/cpflow-setup-environment, with: { control_plane_flow_ref: *a60 } }"
+    ]
+    steps.each do |step|
+      write_workflow("a0: &a0 [x]\n#{levels}jobs:\n  deploy:\n    steps:\n      #{step}\n")
+
+      unknown = Timeout.timeout(5) { described_class.new(root, installed: "6.4.0").unknown }
+      expect(unknown).to eq(["cpflow-deploy-review-app.yml"]), step
     end
   end
 
