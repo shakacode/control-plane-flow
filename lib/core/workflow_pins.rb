@@ -35,7 +35,7 @@ class WorkflowPins
     known.select { |_name, version| version > @installed }
   end
 
-  # Workflows with a pin whose release can't be read: a bare SHA, a branch, or invalid YAML.
+  # Workflows with a pin whose release can't be read: a bare SHA, a branch, or a bad file.
   # Leaves out older ones, because replacing those fixes every pin in the file.
   def unknown
     versions.select { |_name, releases| releases.include?(nil) }.keys - older.keys
@@ -71,7 +71,7 @@ class WorkflowPins
     workflow = parse(path.read(encoding: "UTF-8").scrub)
     jobs = hashes(workflow.is_a?(Hash) ? workflow["jobs"] : nil)
     (jobs + jobs.flat_map { |job| hashes(job["steps"]) }).filter_map { |node| node_ref(node) }
-  rescue Psych::Exception
+  rescue Psych::Exception, SystemCallError
     [""]
   end
 

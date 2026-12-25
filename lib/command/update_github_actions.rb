@@ -215,7 +215,8 @@ module Command
     def sha_pin_step
       "This pins the v#{Cpflow::VERSION} tag. To pin a commit SHA again, run " \
         "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`. " \
-        "That repins every generated cpflow workflow, not only these, so run the validator afterwards."
+        "That repins every `cpflow-*.yml` workflow, including your own, so review the diff and run the " \
+        "validator afterwards."
     end
 
     def ref_override?

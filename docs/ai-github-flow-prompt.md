@@ -32,7 +32,8 @@ Generate the flow:
 - Then run `cpflow generate-github-actions` (or `cpflow generate-github-actions --staging-branch
   BRANCH` when staging should deploy from a branch other than `main`/`master`). If
   `.github/workflows/cpflow-*.yml` files already exist, don't run it: follow the section below on
-  bumping the `cpflow` gem instead, and still do the other steps here.
+  bumping the `cpflow` gem instead, and still do the other steps here. If `cpflow
+  update-github-actions` finds no generated files, those workflows are the app's own, so do run it.
 - Keep review apps opt-in via `+review-app-deploy`.
 - Make sure any `STAGING_APP_BRANCH` repository variable is also present in the generated staging
   workflow's `on.push.branches` filter.
@@ -58,7 +59,7 @@ When bumping the `cpflow` gem in a downstream repo:
   them. Run that command, or the app keeps running the old workflows.
 - Replacement overwrites the named files: review the diff and reapply downstream customizations. If
   the repo pins commit SHAs, pin the new release's SHA with `bin/pin-cpflow-github-ref`, which
-  repins every generated cpflow workflow.
+  repins every `cpflow-*.yml` workflow, including the app's own.
 - Finish when `cpflow update-github-actions` lists no older workflows. If it can't tell the release
   of a workflow, check that workflow's pins by hand first.
 - A differing existing validator blocks all writes: preserve its downstream checks in executable

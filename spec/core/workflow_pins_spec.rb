@@ -234,6 +234,15 @@ describe WorkflowPins do
     end
   end
 
+  it "reports a workflow it isn't allowed to read" do
+    write_uses("v6.2.0")
+    denied = root.join(".github/workflows/cpflow-deploy-review-app.yml").to_s
+    allow(File).to receive(:read).and_call_original
+    allow(File).to receive(:read).with(denied, any_args).and_raise(Errno::EACCES)
+
+    expect(pins.unknown).to eq(["cpflow-deploy-review-app.yml"])
+  end
+
   it "ignores app-owned workflows and files cpflow does not generate" do
     write_workflow("on: push\n")
     write_workflow("uses: shakacode/control-plane-flow/.github/workflows/x.yml@v1.0.0\n", name: "other.yml")
