@@ -236,7 +236,8 @@ names before building registry URLs, but embedded line breaks are rejected
 because they could change the target org name after normalization.
 
 Production promotion copies the exact image currently deployed on the selected
-staging workload. If that staging image is digest-pinned, the digest is used for
+staging workload. If that staging image has only a tag, promotion looks up its
+digest first and stops if Control Plane does not return one. The digest is used for
 the source copy while the production tag is derived from the tag portion. Staging tags must
 include a full lowercase 40-character Git commit SHA suffix (`_<commit>`),
 which is preserved in the new production tag. A staging image without that
@@ -246,11 +247,15 @@ Docker credentials, which preserves multi-architecture manifests, preserves
 single-platform manifest format when supported, and avoids pulling image layers
 onto the GitHub Actions runner.
 
-Promotion then deploys that copied production image by name with
-`cpflow deploy-image --image`, and runs the release script in the same image. A
-newer image pushed to the production app in the meantime is not deployed. After
+Promotion then deploys that copied production image by name and digest with
+`cpflow deploy-image --image APP:TAG@sha256:DIGEST`, and runs the release script
+in the same image. A newer image pushed to the production app in the meantime is
+not deployed. Control Plane allows an existing tag to be overwritten. If that
+happens to the new production tag before the deploy starts, promotion stops
+before the release script; if it happens later, the approved digest is still the
+one that runs. After
 the health check, promotion reads the image of each app workload. If one has a
-different image of the app, no longer exists, or ran an image of the app before
+different image or digest, no longer exists, or ran an image of the app before
 the deploy and no longer does, promotion fails and attempts rollback. If Control
 Plane cannot be read after a few tries, promotion still succeeds, and the run
 summary warns that the image is not verified on that workload. The summary
@@ -536,7 +541,7 @@ Both hooks receive these environment variables.
 | `CPLN_ORG_STAGING`, `CPLN_ORG_PRODUCTION` | Normalized Control Plane organization names |
 | `STAGING_APP_NAME`, `PRODUCTION_APP_NAME` | Staging and production app names |
 | `WORKLOAD_NAMES`, `PRIMARY_WORKLOAD` | Comma-separated workload names and the primary workload name |
-| `STAGING_IMAGE` | Staging image in `name:tag[@digest]` form |
+| `STAGING_IMAGE` | Staging image in `name:tag@digest` form |
 | `CURRENT_PRODUCTION_IMAGE` | Raw production workload image reference captured before deployment |
 
 The post-deploy hook also receives `PRODUCTION_IMAGE` (the new production image
@@ -544,10 +549,10 @@ tag in `app:N_sha` form), `STAGING_COMMIT` (the full promoted commit SHA), and
 `PRODUCTION_ENDPOINT` (the URL reported by the health check). These names form
 the hook contract. Future versions may add variables.
 
-With a pre-deploy hook, promotion resolves a tag-only staging image to its
-digest before running the hook. The hooks and the image copy use that same
+Promotion resolves a tag-only staging image to its digest before the pre-deploy
+hook would run. The hooks and the image copy use that same
 pinned digest. If Control Plane cannot resolve a tag-only image to a digest,
-promotion stops before the hook runs. Buildx checks availability at copy time
+promotion stops there. Buildx checks availability at copy time
 and copies by digest even if the original tag is removed. After a successful
 pre-deploy hook, promotion checks the
 production container image references again. A change since the rollback state
@@ -614,9 +619,8 @@ The standard path is:
    dictionaries exist in production. If production intentionally uses different
    environment variable names, set `ENV_PARITY_CHECK=false` to skip the parity
    check.
-10. Expect promotion to preserve the selected staging image reference. Digest
-   references are copied by digest, commit-suffixed tags keep the commit suffix,
-   and plain numeric tags remain valid.
+10. Expect promotion to copy the selected staging image by digest. The staging
+   tag must end in a full commit SHA, which the production tag keeps.
 11. Expect production health and rollback readiness polling to require Control
    Plane `status.ready` and `status.readyLatest` before checking the standard
    workload endpoint. If that endpoint is unavailable, as it can be on BYOK
