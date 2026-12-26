@@ -103,7 +103,7 @@ module Command
     end
 
     def grant_prerequisite?(template)
-      %w[gvc identity secret].include?(template["kind"]) ||
+      %w[gvc agent cloudaccount group serviceaccount identity secret].include?(template["kind"]) ||
         (template["kind"] == "policy" && template["targetKind"] == "secret")
     end
 

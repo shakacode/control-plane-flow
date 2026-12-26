@@ -116,6 +116,15 @@ describe Command::ApplyTemplate do
         expect(kinds).to eq(%w[gvc agent identity policy grant workload domain workload])
       end
 
+      it "moves a late agent together with its dependent identity" do
+        templates.insert(2, { "kind" => "agent", "name" => "network" })
+
+        command.call { applied_templates << { "kind" => "grant" } }
+
+        kinds = applied_templates.map { |item| item["kind"] }
+        expect(kinds).to eq(%w[gvc agent identity policy grant workload domain workload])
+      end
+
       it "stops before granting access or starting workloads when a prerequisite fails" do
         allow(cp).to receive(:apply_hash).with(hash_including("kind" => "policy")).and_return(nil)
         granted = false
