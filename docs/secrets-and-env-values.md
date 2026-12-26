@@ -11,7 +11,7 @@ set these values directly at the GVC or workload levels, so none of these ENV va
 
 ## Review app secrets
 
-`cpflow setup-app` applies non-workload templates, including custom identities and policies,
+`cpflow setup-app` applies GVC, identity, secret, and secret policy templates
 before granting the app identity access to its secret and any configured shared secrets.
 It starts applying workloads only after those steps succeed. This also repairs missing grants
 on `--refresh-templates`. With `--skip-secrets-setup`, you manage access and template order yourself.

@@ -89,7 +89,8 @@ describe Command::ApplyTemplate do
           { "kind" => "gvc", "name" => config.app },
           workload_template("rails"),
           { "kind" => "identity", "name" => config.identity, "description" => "custom" },
-          { "kind" => "policy", "name" => "access" },
+          { "kind" => "policy", "name" => "access", "targetKind" => "secret" },
+          { "kind" => "domain", "name" => "route" },
           workload_template("worker")
         ]
       end
@@ -99,8 +100,19 @@ describe Command::ApplyTemplate do
       it "grants access after custom identities and policies but before any workload" do
         command.call { applied_templates << { "kind" => "grant" } }
 
-        expect(applied_templates.map { |item| item["kind"] }).to eq(%w[gvc identity policy grant workload workload])
+        expect(applied_templates.map do |item|
+          item["kind"]
+        end).to eq(%w[gvc identity policy grant workload domain workload])
         expect(applied_templates[1]["description"]).to eq("custom")
+      end
+
+      it "stops before granting access or starting workloads when a prerequisite fails" do
+        allow(cp).to receive(:apply_hash).with(hash_including("kind" => "policy")).and_return(nil)
+        granted = false
+
+        expect { command.call { granted = true } }.to raise_error(SystemExit)
+        expect(granted).to be(false)
+        expect(applied_templates.map { |item| item["kind"] }).to eq(%w[gvc identity])
       end
 
       it "does not start workloads if a grant fails" do

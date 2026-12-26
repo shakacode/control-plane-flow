@@ -86,13 +86,18 @@ module Command
 
     def apply_templates(templates)
       if block_given?
-        templates, prerequisites = templates.partition { |template| template["kind"] == "workload" }
+        prerequisites, templates = templates.partition { |template| grant_prerequisite?(template) }
         prerequisites.each { |template| apply_template(template) }
         return if @failed_templates.any?
 
         yield
       end
       templates.each { |template| apply_template(template) }
+    end
+
+    def grant_prerequisite?(template)
+      %w[gvc identity secret].include?(template["kind"]) ||
+        (template["kind"] == "policy" && template["targetKind"] == "secret")
     end
 
     def filter_existing_resources(templates)

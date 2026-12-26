@@ -149,8 +149,8 @@ runs:
             # Status messages can contain credentials or workflow commands. Emit only fixed diagnostics.
             printf '%s' "${workload_json}" | jq -r '
               .status.message | strings | select(length > 0) |
-              if test("secret"; "i") then "Secret unavailable. Check the workload identity\u0027s secret access."
-              elif test("image"; "i") then "Check the workload image and registry access."
+              if test("image.*pull|pull.*image"; "i") then "Check the workload image and registry access."
+              elif test("secret"; "i") then "Possible secret access problem. Check the workload identity\u0027s secret access."
               elif test("paus"; "i") then "Deployment paused. Check workload events in Control Plane."
               else "Check the workload status message in Control Plane."
               end'

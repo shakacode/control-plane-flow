@@ -353,6 +353,16 @@ describe Command::SetupApp do
         expect(command).not_to have_received(:run_post_creation_hook)
       end
 
+      it "supports ordinary app policies that also cover a database secret" do
+        allow(cp).to receive(:fetch_policy).with(config.secrets_policy).and_return(
+          "targetKind" => "secret", "targetLinks" => ["//secret/#{config.secrets}", "//secret/database"]
+        )
+
+        command.call
+
+        expect(cp).to have_received(:bind_identity_to_policy).with(config.identity_link, config.secrets_policy)
+      end
+
       it "leaves existing reveal grants intact" do
         binding = { "principalLinks" => [config.identity_link], "permissions" => ["reveal"] }
         allow(cp).to receive(:fetch_policy) do |name|
