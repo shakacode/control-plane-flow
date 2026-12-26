@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "date"
 require "yaml"
 
 require_relative "staging_branch_validation"
@@ -23,8 +24,10 @@ module Command
       `.github/actions/cpflow-*` copies left by cpflow 6.0.0 for you to delete
       once no workflow is pinned to 6.0.0. It never deletes them itself.
       All top-level workflows are preserved by default, including their refs,
-      triggers, permissions, and deployment ownership. Use --workflows FILE...
-      to explicitly add or replace named generated workflows. Replacement resets
+      triggers, permissions, and deployment ownership. The command lists the
+      workflows that pin an older cpflow release and prints the command that
+      replaces them. Use --workflows FILE... to explicitly add or replace named
+      generated workflows. Replacement resets
       each selected workflow to its template and matching v#{Cpflow::VERSION} ref;
       review and reapply any downstream customizations in the same PR.
 
@@ -66,18 +69,17 @@ module Command
       workflows = selected_workflows
       branch = selected_staging_branch(workflows)
       abort_if_custom_validator!
-      GithubActionsGenerator.new([branch].compact, workflows: workflows).invoke_all
+      regenerate(workflows, branch)
       report_vendored_actions
 
       print_post_update_message
+      report_outdated_workflows
     end
 
     private
 
     def selected_workflows
-      available = GenerateGithubActions.generated_files.grep(%r{\A\.github/workflows/}).map do |path|
-        File.basename(path)
-      end
+      available = GenerateGithubActions.workflow_names
       selected = Array(config.options[:workflows])
       unknown = selected - available
       Shell.abort("Unknown --workflows: #{unknown.join(', ')}. Available: #{available.join(', ')}") if unknown.any?
@@ -136,20 +138,115 @@ module Command
       MESSAGE
     end
 
+    def regenerate(workflows, branch)
+      previous_contents = workflow_contents(workflows)
+      GithubActionsGenerator.new([branch].compact, workflows: workflows).invoke_all
+      report_replaced_workflows(previous_contents)
+    end
+
+    def workflow_contents(names)
+      names.to_h { |name| [name, ".github/workflows/#{name}"] }
+           .select { |_name, path| File.file?(path) }
+           .transform_values { |path| File.binread(path) }
+    end
+
+    # The gem ships only its current templates, so it cannot tell a downstream edit from a
+    # template change. It names every file whose contents changed.
+    def report_replaced_workflows(previous_contents)
+      current_contents = workflow_contents(previous_contents.keys)
+      replaced = previous_contents.keys.reject { |name| previous_contents[name] == current_contents[name] }
+      return if replaced.empty?
+
+      Shell.warn(<<~MESSAGE)
+        Replaced these workflows in full, including any changes you had made to them:
+        #{replaced.map { |name| "- #{name}" }.join("\n")}
+        Review the diff and reapply the changes you still need.
+      MESSAGE
+    end
+
+    def report_outdated_workflows
+      pins = WorkflowPins.new
+      report_unknown_workflows(pins.unknown)
+      outdated = pins.older
+      return if outdated.empty?
+
+      Shell.warn(<<~MESSAGE)
+        These workflows still run an older cpflow than the installed #{Cpflow::VERSION}:
+        #{outdated.map { |name, version| "- #{name} (#{version})" }.join("\n")}
+
+        #{replacement_steps(pins, outdated.keys).join("\n\n")}
+      MESSAGE
+    end
+
+    def report_unknown_workflows(names)
+      return if names.empty?
+
+      Shell.warn("Could not tell which cpflow release these workflows pin, so check them by hand: #{names.join(', ')}.")
+    end
+
+    def replacement_steps(pins, names)
+      staging = names & [STAGING_WORKFLOW_PATH.basename.to_s]
+      staging = [] if staging.any? && staging_branch_inferable?(existing_staging_branches)
+
+      steps = []
+      steps << replacement_step(names - staging) if (names - staging).any?
+      steps << staging_step(staging) if staging.any?
+      steps << sha_pin_step if pins.commit_sha?
+      steps
+    end
+
+    def replacement_step(names)
+      "To update them, run this command, then review the diff and reapply your own changes:\n\n  " \
+        "#{replacement_command(names)}"
+    end
+
+    def staging_step(names)
+      "cpflow can't infer which branch deploys staging. Add that branch to the end of this command:\n\n  " \
+        "#{replacement_command(names)} --staging-branch"
+    end
+
+    # An override from the shell or `.env` would pin its own release again, so the command
+    # sets the variable itself. `.env` never replaces a variable that is already set.
+    def replacement_command(names)
+      override = "CPFLOW_GITHUB_ACTIONS_REF=v#{Cpflow::VERSION} " if ref_override?
+      "#{override}cpflow update-github-actions --workflows #{names.join(' ')}"
+    end
+
+    def sha_pin_step
+      "This pins the v#{Cpflow::VERSION} tag. To pin a commit SHA again, run " \
+        "`bin/pin-cpflow-github-ref --version v#{Cpflow::VERSION} COMMIT_SHA`. " \
+        "That repins every `cpflow-*.yml` workflow, including your own, so review the diff and run the " \
+        "validator afterwards."
+    end
+
+    def ref_override?
+      !["", "v#{Cpflow::VERSION}"].include?(ENV.fetch("CPFLOW_GITHUB_ACTIONS_REF", "").strip)
+    end
+
     def print_post_update_message
       Shell.info("")
       Shell.info("Updated cpflow GitHub Actions files for cpflow #{Cpflow::VERSION}.")
       Shell.info("Preserved unselected workflows; review their refs and compatibility before committing.")
       Shell.info("Next: review the diff and run `bin/test-cpflow-github-flow`.")
-      Shell.info("If you run cpflow through Bundler, use `bin/test-cpflow-github-flow bundle exec cpflow`.")
+      Shell.info("If you run cpflow through Bundler, start each `cpflow` command with `bundle exec` " \
+                 "and use `bin/test-cpflow-github-flow bundle exec cpflow`.")
     end
 
     def inferred_staging_branch
       branches = existing_staging_branches
-      return if branches.sort == DEFAULT_STAGING_BRANCHES.sort
-      return branches.first if branches.length == 1 && valid_staging_branch?(branches.first)
+      unless staging_branch_inferable?(branches)
+        Shell.abort("Cannot infer staging deployment branch. Pass --staging-branch BRANCH to explicitly set it.")
+      end
 
-      Shell.abort("Cannot infer staging deployment branch. Pass --staging-branch BRANCH to explicitly set it.")
+      branches.first unless default_staging_branches?(branches)
+    end
+
+    def staging_branch_inferable?(branches)
+      default_staging_branches?(branches) || (branches.length == 1 && valid_staging_branch?(branches.first))
+    end
+
+    def default_staging_branches?(branches)
+      branches.sort == DEFAULT_STAGING_BRANCHES.sort
     end
 
     def existing_staging_branches
@@ -161,7 +258,7 @@ module Command
     def parsed_staging_workflow_on
       return {} unless STAGING_WORKFLOW_PATH.file?
 
-      workflow = YAML.load_file(STAGING_WORKFLOW_PATH, aliases: true)
+      workflow = YAML.load_file(STAGING_WORKFLOW_PATH, permitted_classes: [Date, Symbol, Time], aliases: true)
       workflow_on = workflow.is_a?(Hash) ? workflow["on"] || workflow[true] : nil
       workflow_on.is_a?(Hash) ? workflow_on : {}
     rescue Psych::SyntaxError => e

@@ -10,6 +10,7 @@ module Command
       - modern Ruby and Bundler toolchain
       - installable exact-pinned direct gem and npm package versions
       - production Dockerfile presence and SQLite production hints
+      - generated workflows that pin a different cpflow release than the installed gem
     DESC
     EXAMPLES = <<~EX
       ```sh

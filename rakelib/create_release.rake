@@ -461,11 +461,13 @@ module Release
       puts "  Run this in each downstream repo after installing cpflow #{version}:"
       puts ""
       puts "    cpflow update-github-actions"
+      puts "    # Then run the --workflows command it prints. Without it, old workflows stay in use."
       puts "    bin/test-cpflow-github-flow"
       puts ""
       puts "  If cpflow is bundled in the app:"
       puts ""
       puts "    bundle exec cpflow update-github-actions"
+      puts "    # Then run the --workflows command it prints, also with bundle exec."
       puts "    bin/test-cpflow-github-flow bundle exec cpflow"
     end
 

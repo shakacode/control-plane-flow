@@ -268,6 +268,7 @@ Checks the current repository for common rollout blockers before adding the Cont
 - modern Ruby and Bundler toolchain
 - installable exact-pinned direct gem and npm package versions
 - production Dockerfile presence and SQLite production hints
+- generated workflows that pin a different cpflow release than the installed gem
 
 ```sh
 # Checks the current repo for common rollout blockers
@@ -603,8 +604,10 @@ composite actions from the pinned cpflow ref, so the command reports any
 `.github/actions/cpflow-*` copies left by cpflow 6.0.0 for you to delete
 once no workflow is pinned to 6.0.0. It never deletes them itself.
 All top-level workflows are preserved by default, including their refs,
-triggers, permissions, and deployment ownership. Use --workflows FILE...
-to explicitly add or replace named generated workflows. Replacement resets
+triggers, permissions, and deployment ownership. The command lists the
+workflows that pin an older cpflow release and prints the command that
+replaces them. Use --workflows FILE... to explicitly add or replace named
+generated workflows. Replacement resets
 each selected workflow to its template and matching v6.4.0 ref;
 review and reapply any downstream customizations in the same PR.
 

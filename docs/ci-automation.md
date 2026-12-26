@@ -1201,7 +1201,16 @@ bin/test-cpflow-github-flow bundle exec cpflow
 It preserves every top-level workflow by default, including refs, triggers,
 permissions, and downstream deployment ownership. It does not create staging
 or production deployment workflows when another CI system owns those deploys.
-Select the wrappers you intend to replace explicitly; see
+
+When a workflow pins an older release than the installed gem, the command lists
+it and prints the `--workflows` command that replaces it. Run that command;
+until you do, the app keeps running the old workflow. The version comes from the
+release tag, or from the `# vX.Y.Z` comment beside a commit SHA. A SHA without
+that comment can't be read, so the command asks you to check that workflow by
+hand. `bin/test-cpflow-github-flow` prints the same notices through
+`cpflow github-flow-readiness`, but it doesn't fail on them.
+
+You can also choose the wrappers yourself; see
 `cpflow update-github-actions --help` for the current interface:
 
 ```sh
@@ -1212,9 +1221,13 @@ bundle exec cpflow update-github-actions --workflows \
 ```
 
 Each selected wrapper is replaced in full with the installed gem's template
-and release ref. Review the diff and reapply downstream changes before
-committing. Unselected wrappers keep their refs: preservation is not evidence
-that old wrappers are compatible with the new release. Migrate wrapper
+and release tag, or the ref in `CPFLOW_GITHUB_ACTIONS_REF` when that is set. The
+command names each file whose contents changed. Review the diff and reapply
+downstream changes before committing. The command leaves unselected wrappers and
+their refs alone, but that is not evidence that old wrappers are compatible with
+the new release. If you pin commit SHAs, run `bin/pin-cpflow-github-ref` again.
+Unlike the update command, it repins every `cpflow-*.yml` workflow, including
+unselected wrappers and your own, so review the diff again. Migrate wrapper
 contracts and source pins together, then run the validator in the same PR.
 For a selected staging wrapper, a single existing push branch or the default
 main/master pair can be inferred. Missing, malformed, or ambiguous branch
@@ -1309,6 +1322,7 @@ so future dependency bumps include the wrapper update:
 ```ruby
 # After bumping cpflow, run:
 #   bundle exec cpflow update-github-actions
+#   (then the --workflows command it prints, if any)
 #   bin/test-cpflow-github-flow bundle exec cpflow
 gem "cpflow", "5.0.1"
 ```

@@ -114,6 +114,44 @@ module GithubFlowReadiness
       end
     end
 
+    # `bin/test-cpflow-github-flow` runs readiness first, so this also reaches the validator
+    # without changing it. A changed validator would block the next `update-github-actions`.
+    class WorkflowVersions < Base
+      def call
+        pins = WorkflowPins.new(service.root_path)
+        [older_result(pins.older), newer_result(pins.newer), unknown_result(pins.unknown)].compact
+      end
+
+      private
+
+      def older_result(workflows)
+        return if workflows.empty?
+
+        warn_result(
+          "Workflows older than the installed cpflow #{Cpflow::VERSION}: #{list(workflows)}. " \
+          "Run `cpflow update-github-actions` to see the command that updates them."
+        )
+      end
+
+      def newer_result(workflows)
+        return if workflows.empty?
+
+        warn_result(
+          "Workflows newer than the installed cpflow #{Cpflow::VERSION}: #{list(workflows)}. Update the cpflow gem."
+        )
+      end
+
+      def unknown_result(names)
+        return if names.empty?
+
+        info_result("Could not tell which cpflow release these workflows pin: #{names.join(', ')}.")
+      end
+
+      def list(workflows)
+        workflows.map { |name, version| "#{name} (#{version})" }.join(", ")
+      end
+    end
+
     class GemSources < Base
       def call
         non_public = service.gem_dependencies.reject { |dep| service.public_rubygems_dependency?(dep) }
