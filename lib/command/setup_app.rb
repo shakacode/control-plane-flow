@@ -202,19 +202,11 @@ module Command
       raise "Cannot safely inspect app secret policy before binding." unless policy.is_a?(Hash)
 
       verify_generated_review_policy!(policy) if config.generated_review_secret_keys.any?
-      verify_app_secret_target!(policy)
       return if identity_bound_to_policy_with_reveal?(policy)
 
       step("Binding identity '#{config.identity}' to policy '#{config.secrets_policy}'") do
         cp.bind_identity_to_policy(config.identity_link, config.secrets_policy)
       end
-    end
-
-    def verify_app_secret_target!(policy)
-      targets = Array(policy["targetLinks"])
-      return if policy["targetKind"] == "secret" && targets.intersect?(secret_policy_target_links(config.secrets))
-
-      raise "App secret policy must target the app secret."
     end
 
     def run_post_creation_hook

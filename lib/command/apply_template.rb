@@ -86,13 +86,20 @@ module Command
 
     def apply_templates(templates)
       if block_given?
-        prerequisites, templates = templates.partition { |template| grant_prerequisite?(template) }
+        prerequisites, templates = split_at_first_workload(templates)
         prerequisites.each { |template| apply_template(template) }
         return if @failed_templates.any?
 
         yield
       end
       templates.each { |template| apply_template(template) }
+    end
+
+    def split_at_first_workload(templates)
+      # Keep the configured order up to the first workload, including identity dependencies.
+      first = templates.index { |template| template["kind"] == "workload" } || templates.size
+      late_prerequisites, rest = templates.drop(first).partition { |template| grant_prerequisite?(template) }
+      [templates.take(first) + late_prerequisites, rest]
     end
 
     def grant_prerequisite?(template)

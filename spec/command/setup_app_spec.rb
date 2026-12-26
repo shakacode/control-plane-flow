@@ -363,6 +363,16 @@ describe Command::SetupApp do
         expect(cp).to have_received(:bind_identity_to_policy).with(config.identity_link, config.secrets_policy)
       end
 
+      it "preserves configured app policies that select secrets by query" do
+        allow(cp).to receive(:fetch_policy).with(config.secrets_policy).and_return(
+          "targetKind" => "secret", "targetQuery" => { "tags" => { "app" => config.app } }
+        )
+
+        command.call
+
+        expect(cp).to have_received(:bind_identity_to_policy).with(config.identity_link, config.secrets_policy)
+      end
+
       it "leaves existing reveal grants intact" do
         binding = { "principalLinks" => [config.identity_link], "permissions" => ["reveal"] }
         allow(cp).to receive(:fetch_policy) do |name|

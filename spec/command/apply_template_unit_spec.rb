@@ -106,6 +106,16 @@ describe Command::ApplyTemplate do
         expect(applied_templates[1]["description"]).to eq("custom")
       end
 
+      it "keeps resources referenced by the app identity ahead of that identity" do
+        identity = templates.delete_at(2)
+        templates.insert(1, { "kind" => "agent", "name" => "network" }, identity)
+
+        command.call { applied_templates << { "kind" => "grant" } }
+
+        kinds = applied_templates.map { |item| item["kind"] }
+        expect(kinds).to eq(%w[gvc agent identity policy grant workload domain workload])
+      end
+
       it "stops before granting access or starting workloads when a prerequisite fails" do
         allow(cp).to receive(:apply_hash).with(hash_including("kind" => "policy")).and_return(nil)
         granted = false
