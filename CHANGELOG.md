@@ -12,6 +12,8 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+## [6.4.1] - 2026-12-26
+
 ### Changed
 
 - **`cpflow update-github-actions` now says which workflows are out of date.** It still keeps every workflow unless you name it, but it lists those that pin an older cpflow release than the installed gem and prints the command that replaces them. `bin/test-cpflow-github-flow` shows a warning too. When `--workflows` replaces a file, the command names it so you can reapply your own changes. [PR 581](https://github.com/shakacode/control-plane-flow/pull/581) by [Justin Gordon](https://github.com/justin808). Fixes [issue 576](https://github.com/shakacode/control-plane-flow/issues/576).
@@ -582,7 +584,8 @@ Deprecated `cpl` gem. New gem is `cpflow`.
 
 First release.
 
-[Unreleased]: https://github.com/shakacode/control-plane-flow/compare/v6.4.0...HEAD
+[Unreleased]: https://github.com/shakacode/control-plane-flow/compare/v6.4.1...HEAD
+[6.4.1]: https://github.com/shakacode/control-plane-flow/compare/v6.4.0...v6.4.1
 [6.4.0]: https://github.com/shakacode/control-plane-flow/compare/v6.3.0...v6.4.0
 [6.3.0]: https://github.com/shakacode/control-plane-flow/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/shakacode/control-plane-flow/compare/v6.1.0...v6.2.0
