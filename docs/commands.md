@@ -608,7 +608,7 @@ triggers, permissions, and deployment ownership. The command lists the
 workflows that pin an older cpflow release and prints the command that
 replaces them. Use --workflows FILE... to explicitly add or replace named
 generated workflows. Replacement resets
-each selected workflow to its template and matching v6.4.0 ref;
+each selected workflow to its template and matching v6.4.1 ref;
 review and reapply any downstream customizations in the same PR.
 
 Selecting cpflow-deploy-staging.yml preserves a single existing push branch
