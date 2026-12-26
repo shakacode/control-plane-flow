@@ -666,18 +666,18 @@ module Command
       end
     end
 
-    def resolve_shared_secret_policy_grants
+    def resolve_shared_secret_policy_grants(check_placeholder: true)
       config.shared_secret_grants.map do |grant|
-        [grant, resolve_shared_secret_policy_grant(grant)]
+        [grant, resolve_shared_secret_policy_grant(grant, check_placeholder: check_placeholder)]
       end
     end
 
-    def resolve_shared_secret_policy_grant(grant)
+    def resolve_shared_secret_policy_grant(grant, check_placeholder: true)
       policy = cp.fetch_policy(grant.fetch(:policy_name))
       raise shared_secret_policy_missing_message(grant) if policy.nil?
 
       ensure_shared_secret_policy_targets_secret!(grant, policy)
-      warn_if_shared_secret_uses_generated_password_placeholder(grant)
+      warn_if_shared_secret_uses_generated_password_placeholder(grant) if check_placeholder
       policy
     end
 
@@ -814,7 +814,7 @@ module Command
       end
     end
 
-    def run_cpflow_command(command, *args)
+    def run_cpflow_command(command, *args, &before_workloads)
       common_args = []
 
       self.class.common_options.each do |option|
@@ -825,7 +825,10 @@ module Command
         common_args.push(name, value)
       end
 
-      Cpflow::Cli.start([command, *common_args, *args])
+      argv = [command, *common_args, *args]
+      return Cpflow::Cli.start(argv) unless before_workloads
+
+      Cpflow::Cli.start(argv, before_workloads: before_workloads)
     end
   end
 end

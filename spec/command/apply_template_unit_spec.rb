@@ -82,6 +82,64 @@ describe Command::ApplyTemplate do
       end
     end
 
+    context "with a setup callback" do
+      let(:options) { { yes: true, add_app_identity: true } }
+      let(:templates) do
+        [
+          { "kind" => "gvc", "name" => config.app },
+          workload_template("rails"),
+          { "kind" => "identity", "name" => config.identity, "description" => "custom" },
+          { "kind" => "policy", "name" => "access", "targetKind" => "secret" },
+          { "kind" => "domain", "name" => "route" },
+          workload_template("worker")
+        ]
+      end
+
+      before { allow(cp).to receive(:fetch_gvc).and_return(nil) }
+
+      it "grants access after custom identities and policies but before any workload" do
+        command.call { applied_templates << { "kind" => "grant" } }
+
+        expect(applied_templates.map do |item|
+          item["kind"]
+        end).to eq(%w[gvc identity policy grant workload domain workload])
+        expect(applied_templates[1]["description"]).to eq("custom")
+      end
+
+      it "keeps resources referenced by the app identity ahead of that identity" do
+        identity = templates.delete_at(2)
+        templates.insert(1, { "kind" => "agent", "name" => "network" }, identity)
+
+        command.call { applied_templates << { "kind" => "grant" } }
+
+        kinds = applied_templates.map { |item| item["kind"] }
+        expect(kinds).to eq(%w[gvc agent identity policy grant workload domain workload])
+      end
+
+      it "moves a late agent together with its dependent identity" do
+        templates.insert(2, { "kind" => "agent", "name" => "network" })
+
+        command.call { applied_templates << { "kind" => "grant" } }
+
+        kinds = applied_templates.map { |item| item["kind"] }
+        expect(kinds).to eq(%w[gvc agent identity policy grant workload domain workload])
+      end
+
+      it "stops before granting access or starting workloads when a prerequisite fails" do
+        allow(cp).to receive(:apply_hash).with(hash_including("kind" => "policy")).and_return(nil)
+        granted = false
+
+        expect { command.call { granted = true } }.to raise_error(SystemExit)
+        expect(granted).to be(false)
+        expect(applied_templates.map { |item| item["kind"] }).to eq(%w[gvc identity])
+      end
+
+      it "does not start workloads if a grant fails" do
+        expect { command.call { raise "grant failed" } }.to raise_error("grant failed")
+        expect(applied_templates.map { |item| item["kind"] }).not_to include("workload")
+      end
+    end
+
     it "preserves deployed app images and existing secret resources" do
       command.call
 

@@ -146,6 +146,14 @@ runs:
 
           if [[ "${workload_ready}" != "true" || "${latest_ready}" != "true" ]]; then
             echo "Workload status: ready=${workload_ready}, readyLatest=${latest_ready}, readiness=${readiness_status}; waiting for latest deployment."
+            # Status messages can contain credentials or workflow commands. Emit only fixed diagnostics.
+            printf '%s' "${workload_json}" | jq -r '
+              .status.message | strings | select(length > 0) |
+              if test("image.*pull|pull.*image"; "i") then "Check the workload image and registry access."
+              elif test("secret"; "i") then "Possible secret access problem. Check the workload identity\u0027s secret access."
+              elif test("paus"; "i") then "Deployment paused. Check workload events in Control Plane."
+              else "Check the workload status message in Control Plane."
+              end'
           else
             if [[ -n "${workload_endpoint}" ]] && check_endpoint "${workload_endpoint}" "Workload endpoint"; then
               exit 0

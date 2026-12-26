@@ -55,7 +55,7 @@ module Command
     EX
     VALIDATIONS = %w[config templates].freeze
 
-    def call # rubocop:disable Metrics/MethodLength
+    def call(&) # rubocop:disable Metrics/MethodLength
       @bootstrap_image = BootstrapImage.resolve(config, cp, preserving: config.options[:preserve_existing_runtime])
       @template_parser = TemplateParser.new(self)
       @names_to_filenames = config.args.to_h do |name|
@@ -73,9 +73,7 @@ module Command
       DisposablePostgresHelpers.new(config, cp).prepare_templates!(templates)
       pending_templates = confirm_templates(templates)
       add_app_identity_template(pending_templates) if config.options[:add_app_identity]
-      pending_templates.each do |template|
-        apply_template(template)
-      end
+      apply_templates(pending_templates, &)
 
       print_created_items
       print_failed_templates
@@ -85,6 +83,29 @@ module Command
     end
 
     private
+
+    def apply_templates(templates)
+      if block_given?
+        prerequisites, templates = split_at_first_workload(templates)
+        prerequisites.each { |template| apply_template(template) }
+        return if @failed_templates.any?
+
+        yield
+      end
+      templates.each { |template| apply_template(template) }
+    end
+
+    def split_at_first_workload(templates)
+      # Keep the configured order up to the first workload, including identity dependencies.
+      first = templates.index { |template| template["kind"] == "workload" } || templates.size
+      late_prerequisites, rest = templates.drop(first).partition { |template| grant_prerequisite?(template) }
+      [templates.take(first) + late_prerequisites, rest]
+    end
+
+    def grant_prerequisite?(template)
+      %w[gvc agent cloudaccount group serviceaccount identity secret].include?(template["kind"]) ||
+        (template["kind"] == "policy" && template["targetKind"] == "secret")
+    end
 
     def filter_existing_resources(templates)
       templates = preserve_existing_runtime(templates) if config.options[:preserve_existing_runtime]
@@ -292,10 +313,9 @@ module Command
     end
 
     def add_app_identity_template(templates)
-      app_template_index = templates.index { |template| template["name"] == config.app }
-      app_identity_template_index = templates.index { |template| template["name"] == config.identity }
-
-      return unless app_template_index && app_identity_template_index.nil?
+      app_template_index = templates.index { |template| template["kind"] == "gvc" && template["name"] == config.app }
+      return unless app_template_index
+      return if templates.any? { |template| template["kind"] == "identity" && template["name"] == config.identity }
 
       # Adding the identity template right after the app template is important since:
       # a) we can't create the identity at the beginning because the app doesn't exist yet
