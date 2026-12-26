@@ -82,6 +82,33 @@ describe Command::ApplyTemplate do
       end
     end
 
+    context "with a setup callback" do
+      let(:options) { { yes: true, add_app_identity: true } }
+      let(:templates) do
+        [
+          { "kind" => "gvc", "name" => config.app },
+          workload_template("rails"),
+          { "kind" => "identity", "name" => config.identity, "description" => "custom" },
+          { "kind" => "policy", "name" => "access" },
+          workload_template("worker")
+        ]
+      end
+
+      before { allow(cp).to receive(:fetch_gvc).and_return(nil) }
+
+      it "grants access after custom identities and policies but before any workload" do
+        command.call { applied_templates << { "kind" => "grant" } }
+
+        expect(applied_templates.map { |item| item["kind"] }).to eq(%w[gvc identity policy grant workload workload])
+        expect(applied_templates[1]["description"]).to eq("custom")
+      end
+
+      it "does not start workloads if a grant fails" do
+        expect { command.call { raise "grant failed" } }.to raise_error("grant failed")
+        expect(applied_templates.map { |item| item["kind"] }).not_to include("workload")
+      end
+    end
+
     it "preserves deployed app images and existing secret resources" do
       command.call
 

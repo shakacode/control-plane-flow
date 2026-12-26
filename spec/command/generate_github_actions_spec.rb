@@ -2287,6 +2287,17 @@ describe Command::GenerateGithubActions, :enable_validations, :without_config_fi
       expect(contents).to include(".status.deploying // false")
     end
 
+    it "explains blocked secret access without logging untrusted status text" do
+      message = "Deployment paused: identity cannot reveal secret. password=private-value\n::warning::injected"
+      stdout, stderr, status = run_wait_for_health_action(
+        workload_json: { "status" => { "message" => message } }, deployments_json: {}
+      )
+
+      expect(status).not_to be_success
+      expect(stdout).to include("Check the workload identity's secret access")
+      expect(stdout + stderr).not_to match(/private-value|injected/)
+    end
+
     it "uses a healthy location endpoint when the standard endpoint is disabled on BYOK" do
       workload_json = {
         "status" => {

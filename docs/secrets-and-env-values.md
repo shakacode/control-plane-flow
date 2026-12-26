@@ -11,6 +11,14 @@ set these values directly at the GVC or workload levels, so none of these ENV va
 
 ## Review app secrets
 
+`cpflow setup-app` applies non-workload templates, including custom identities and policies,
+before granting the app identity access to its secret and any configured shared secrets.
+It starts applying workloads only after those steps succeed. This also repairs missing grants
+on `--refresh-templates`. With `--skip-secrets-setup`, you manage access and template order yourself.
+
+When a workload is unready, `cpflow-wait-for-health` summarizes common status messages.
+Check Control Plane for details. The action omits the raw message because it may contain sensitive values.
+
 For credentials and initialization scripts created by the PostgreSQL template, see
 [PostgreSQL for disposable review apps](./postgres-review-apps.md).
 

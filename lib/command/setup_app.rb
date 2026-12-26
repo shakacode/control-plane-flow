@@ -49,7 +49,7 @@ module Command
 
       # Validate shared grants before app resource creation so config/policy
       # drift does not leave a partially-created review app.
-      shared_secret_policy_grant_pairs = resolve_shared_secret_policy_grants unless skip_secrets_setup
+      resolve_shared_secret_policy_grants unless skip_secrets_setup
       create_secret_and_policy_if_not_exist unless skip_secrets_setup
 
       args = []
@@ -61,10 +61,9 @@ module Command
         args.push("--exclude-policy-template", config.secrets_policy)
         args.push("--exclude-secret-template", config.secrets) unless refresh_templates
       end
-      run_cpflow_command("apply-template", "-a", config.app, *args, *templates)
+      before_workloads = method(:bind_secret_policies) unless skip_secrets_setup
+      run_cpflow_command("apply-template", "-a", config.app, *args, *templates, &before_workloads)
 
-      bind_identity_to_policy unless skip_secrets_setup
-      bind_shared_secret_policy_grants(shared_secret_policy_grant_pairs) unless skip_secrets_setup
       run_post_creation_hook unless refresh_templates || config.options[:skip_post_creation_hook]
     end
 
@@ -189,15 +188,22 @@ module Command
       policy
     end
 
+    def bind_secret_policies
+      # Policy templates can change targets or remove existing bindings after preflight.
+      pairs = resolve_shared_secret_policy_grants(check_placeholder: false)
+      bind_identity_to_policy
+      bind_shared_secret_policy_grants(pairs)
+    end
+
     def bind_identity_to_policy
       progress.puts
 
-      if config.generated_review_secret_keys.any?
-        policy = cp.fetch_policy(config.secrets_policy)
-        raise "Cannot safely inspect review app secret policy before binding." unless policy.is_a?(Hash)
+      policy = cp.fetch_policy(config.secrets_policy)
+      raise "Cannot safely inspect app secret policy before binding." unless policy.is_a?(Hash)
 
-        verify_generated_review_policy!(policy)
-      end
+      verify_generated_review_policy!(policy) if config.generated_review_secret_keys.any?
+      raise "App secret policy must target only the app secret." unless policy_targets_secret?(policy, config.secrets)
+      return if identity_bound_to_policy_with_reveal?(policy)
 
       step("Binding identity '#{config.identity}' to policy '#{config.secrets_policy}'") do
         cp.bind_identity_to_policy(config.identity_link, config.secrets_policy)

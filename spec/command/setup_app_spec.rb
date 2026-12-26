@@ -48,7 +48,10 @@ describe Command::SetupApp do
         .and_return("data" => { "password" => "configured-password" })
       allow(command).to receive_messages(cp: cp)
       allow(command).to receive(:create_secret_and_policy_if_not_exist)
-      allow(command).to receive(:run_cpflow_command)
+      allow(cp).to receive(:fetch_policy).with(config.secrets_policy).and_return(
+        "targetKind" => "secret", "targetLinks" => ["//secret/#{config.secrets}"]
+      )
+      allow(command).to receive(:run_cpflow_command) { |*, &before_workloads| before_workloads&.call }
     end
 
     it "does not mark an ordinary app secret policy as disposable" do
@@ -350,6 +353,28 @@ describe Command::SetupApp do
         expect(command).not_to have_received(:run_post_creation_hook)
       end
 
+      it "leaves existing reveal grants intact" do
+        binding = { "principalLinks" => [config.identity_link], "permissions" => ["reveal"] }
+        allow(cp).to receive(:fetch_policy) do |name|
+          secret = name == config.secrets_policy ? config.secrets : "shared-database-secrets"
+          { "targetKind" => "secret", "targetLinks" => ["//secret/#{secret}"], "bindings" => [binding] }
+        end
+
+        command.call
+
+        expect(cp).not_to have_received(:bind_identity_to_policy)
+      end
+
+      it "rejects a shared policy retargeted after preflight" do
+        allow(cp).to receive(:fetch_policy).with("shared-database-secrets-policy").and_return(
+          { "targetKind" => "secret", "targetLinks" => ["//secret/shared-database-secrets"] },
+          { "targetKind" => "secret", "targetLinks" => ["//secret/other"] }
+        )
+
+        expect { command.call }.to raise_error(/must target only secret/)
+        expect(cp).not_to have_received(:bind_identity_to_policy)
+      end
+
       it "stops when template application fails" do
         allow(command).to receive(:run_cpflow_command).and_raise(SystemExit.new(64))
 
@@ -537,10 +562,12 @@ describe Command::SetupApp do
       api.delete_policy(org: dummy_test_org, policy: app_secrets_policy)
     end
 
-    it "creates secret and policy, and binds identity to policy" do
+    it "binds identity to the new policy before applying workloads" do
       result = run_cpflow_command("setup-app", "-a", app)
 
       expect(result[:status]).to eq(0)
+      log = result[:stderr]
+      expect(log.index("Binding identity")).to be < log.index("Applying template for workload")
       expect(result[:stderr]).to match(/Creating secret '#{app_secrets}'[.]+? done!/)
       expect(result[:stderr]).to match(/Creating policy '#{app_secrets_policy}'[.]+? done!/)
       expect(result[:stderr])

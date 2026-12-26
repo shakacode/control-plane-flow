@@ -51,6 +51,11 @@ module Cpflow
     package_name "cpflow"
     default_task :no_command
 
+    def initialize(args = [], options = {}, config = {})
+      @before_workloads = config[:before_workloads]
+      super
+    end
+
     def self.start(*args)
       ENV["CPLN_SKIP_UPDATE_CHECK"] = "true"
       ENV["NODE_NO_WARNINGS"] = "1"
@@ -322,7 +327,7 @@ module Cpflow
             doctor.run_validations(validations, silent_if_passing: true)
           end
 
-          command.call
+          command.call(&@before_workloads)
         rescue RuntimeError => e
           ::Shell.abort(e.message)
         end
