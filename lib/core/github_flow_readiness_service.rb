@@ -43,6 +43,7 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   PUBLIC_RUBYGEMS_REMOTE = "https://rubygems.org"
   GITHUB_API_BASE = "https://api.github.com"
   GITHUB_POLICY_MAX_PAGES = 5
+  GITHUB_VISIBILITY_RETRY_STATUSES = [Net::HTTPUnauthorized, Net::HTTPForbidden, Net::HTTPNotFound].freeze
   REGISTRY_FETCH_THREADS = 8
   REGISTRY_FETCH_TIMEOUT_SECONDS = 60
 
@@ -197,7 +198,7 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   # Stubbed in specs; keep public.
   def fetch_github_repository_visibility(repo)
     response = github_api_response("/repos/#{repo}")
-    if response.is_a?(Net::HTTPUnauthorized) && github_api_token
+    if retry_visibility_unauthenticated?(response)
       response = github_api_response("/repos/#{repo}", authenticated: false)
     end
     data = parse_github_json_response(response)
@@ -460,6 +461,10 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     JSON.parse(response.body)
   rescue JSON::ParserError
     nil
+  end
+
+  def retry_visibility_unauthenticated?(response)
+    github_api_token && GITHUB_VISIBILITY_RETRY_STATUSES.any? { |klass| response.is_a?(klass) }
   end
 
   def github_api_headers(authenticated: true)

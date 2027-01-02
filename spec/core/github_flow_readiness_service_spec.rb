@@ -498,11 +498,11 @@ describe GithubFlowReadinessService do
       )
     end
 
-    it "retries repository visibility unauthenticated when a token receives 401" do
-      stub_env("GH_TOKEN" => "expired-token", "GITHUB_TOKEN" => nil)
-      unauthorized = build_http_response(Net::HTTPUnauthorized, body: JSON.generate({ "message" => "Bad credentials" }))
+    it "retries repository visibility unauthenticated when a token receives 401 or 403" do
+      stub_env("GH_TOKEN" => "blocked-token", "GITHUB_TOKEN" => nil)
+      forbidden = build_http_response(Net::HTTPForbidden, body: JSON.generate({ "message" => "Forbidden" }))
       ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public", "private" => false }))
-      allow(service).to receive(:http_get).and_return(unauthorized, ok)
+      allow(service).to receive(:http_get).and_return(forbidden, ok)
 
       expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
       expect(service).to have_received(:http_get).with(
@@ -622,19 +622,27 @@ describe GithubFlowReadinessService do
       expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
     end
 
-    it "warns without blocking readiness when a public repo lacks an Actions policy" do
+    it "warns without blocking readiness end-to-end from git origin through HTTP responses" do
+      stub_env("GH_TOKEN" => "blocked-token", "GITHUB_TOKEN" => nil)
+      _, status = Open3.capture2("git", "-C", playground.to_s, "init", "-q")
+      expect(status.success?).to be(true)
+      _, status = Open3.capture2(
+        "git", "-C", playground.to_s, "remote", "add", "origin", "https://github.com/shakacode/demo-app.git"
+      )
+      expect(status.success?).to be(true)
+
       allow(service).to receive(:fetch_rubygems_versions).with("rails").and_return(["8.0.2.1"])
       allow(service).to receive(:fetch_rubygems_versions).with("react_on_rails").and_return(["16.4.0"])
       allow(service).to receive(:fetch_npm_versions).with("react-on-rails").and_return(["16.4.0"])
-      allow(service).to receive_messages(
-        github_origin_repository: "shakacode/demo-app",
-        fetch_github_repository_visibility: "public",
-        fetch_github_actions_policies: []
-      )
+
+      unauthorized = build_http_response(Net::HTTPUnauthorized, body: JSON.generate({ "message" => "Bad credentials" }))
+      public_ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public" }))
+      allow(service).to receive(:http_get).and_return(unauthorized, public_ok, unauthorized)
 
       expect(service.blockers?).to be(false)
       expect(service.results.map(&:message).join("\n"))
-        .to include("has no active repository Actions policy allowing `pull_request_target`")
+        .to include("Public repository `shakacode/demo-app` uses `pull_request_target`")
+        .and include("could not be inspected with current permissions")
     end
   end
 end

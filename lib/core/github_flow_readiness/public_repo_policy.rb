@@ -174,11 +174,17 @@ module GithubFlowReadiness
         condition = workflow_path_condition(policy)
         return condition if [true, false].include?(condition)
 
-        includes = Array(condition["include"]).grep(String)
+        included = included_in_condition?(condition["include"], workflow_path)
         excludes = Array(condition["exclude"]).grep(String)
 
-        includes.any? { |pattern| path_matches?(pattern, workflow_path) } &&
-          excludes.none? { |pattern| path_matches?(pattern, workflow_path) }
+        included && excludes.none? { |pattern| path_matches?(pattern, workflow_path) }
+      end
+
+      def included_in_condition?(include_value, workflow_path)
+        return false unless include_value.is_a?(Array)
+        return true if include_value.empty?
+
+        include_value.grep(String).any? { |pattern| path_matches?(pattern, workflow_path) }
       end
 
       def workflow_path_condition(policy)

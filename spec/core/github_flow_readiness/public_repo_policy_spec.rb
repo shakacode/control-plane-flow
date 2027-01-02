@@ -273,5 +273,55 @@ describe GithubFlowReadiness::PublicRepoPolicy do
 
       expect(evaluation[:missing_pull_request_target]).to eq(affected_workflows.keys)
     end
+
+    it "treats an empty include array as matching all workflows not excluded" do
+      permissive_empty_include = build_policy(
+        include_paths: [],
+        exclude_paths: [".github/workflows/cpflow-review-app-help.yml"],
+        allowed_events: %w[pull_request_target issue_comment workflow_dispatch]
+      )
+
+      evaluation = described_class.evaluate_policies([permissive_empty_include], affected_workflows)
+
+      expect(evaluation[:missing_pull_request_target]).to eq([".github/workflows/cpflow-review-app-help.yml"])
+      expect(evaluation[:missing_other_events]).to be_empty
+    end
+
+    it "blocks when a restrictive policy uses an empty include array alongside the documented policy" do
+      cpflow_policy = build_policy(
+        include_paths: [
+          ".github/workflows/cpflow-delete-review-app.yml",
+          ".github/workflows/cpflow-review-app-help.yml"
+        ],
+        allowed_events: %w[pull_request_target issue_comment workflow_dispatch]
+      )
+      restrictive_empty_include = build_policy(
+        include_paths: [],
+        exclude_paths: [],
+        allowed_events: %w[push pull_request]
+      )
+
+      evaluation = described_class.evaluate_policies([cpflow_policy, restrictive_empty_include], affected_workflows)
+
+      expect(evaluation[:missing_pull_request_target]).to eq(affected_workflows.keys)
+      expect(evaluation[:missing_other_events]).to be_empty
+    end
+
+    it "rejects policies with missing or non-array include in workflow_path" do
+      missing_include = {
+        "enforcement" => "active",
+        "conditions" => { "workflow_path" => { "exclude" => [] } },
+        "rules" => [
+          {
+            "type" => "restrict_action_events",
+            "parameters" => { "allowed_events" => %w[pull_request_target issue_comment workflow_dispatch] }
+          }
+        ]
+      }
+
+      evaluation = described_class.evaluate_policies([missing_include], affected_workflows)
+
+      expect(evaluation[:missing_pull_request_target]).to eq(affected_workflows.keys)
+    end
   end
 end
