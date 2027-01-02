@@ -12,6 +12,10 @@ In addition to the standard keepachangelog.com categories, this project uses a l
 
 ## [Unreleased]
 
+### Changed
+
+- **Updated the Ruby installer in the shared setup action.** Deployment and review-app workflows now use `ruby/setup-ruby` v1.353.0.
+
 ## [6.5.0] - 2026-12-26
 
 ### Added

@@ -150,6 +150,18 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(fast_concurrency).not_to have_key("queue")
     end
 
+    it "skips the credentialed fast job on Dependabot and fork PRs while keeping internal runs gated" do
+      fast_if = workflow_file("rspec.yml").fetch("jobs").fetch("rspec-fast").fetch("if")
+
+      expect(fast_if).to include(
+        "github.event_name != 'schedule'",
+        "github.event_name == 'pull_request'",
+        "github.event.pull_request.user.login == 'dependabot[bot]'",
+        "github.event.pull_request.head.repo.full_name != github.repository"
+      )
+      expect(fast_if).not_to include("CPLN_ORG")
+    end
+
     it "retains slow and specific runs in the same shared-org queue" do
       rspec_jobs = workflow_file("rspec.yml").fetch("jobs")
       specific_jobs = workflow_file("rspec-specific.yml").fetch("jobs")
@@ -163,7 +175,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(specific_jobs.fetch("rspec-specific").fetch("concurrency")).to eq(expected_concurrency)
     end
 
-    it "tests every supported Ruby minor without credentials on added versions", :aggregate_failures do
+    it "tests every supported Ruby minor without credentials on compatibility jobs", :aggregate_failures do
       rspec_jobs = workflow_file("rspec.yml").fetch("jobs")
       fast_job = rspec_jobs.fetch("rspec-fast")
       slow_job = rspec_jobs.fetch("rspec-slow")
@@ -174,9 +186,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       setup_step = compatibility_steps.find { |step| step["name"] == "Set up Ruby" }
       offline_step = compatibility_steps.find { |step| step["name"] == "Run credential-free offline suite" }
 
-      tested_versions = [fast_job.dig("with", "ruby_version"), *compatibility_versions]
+      tested_versions = [fast_job.dig("with", "ruby_version"), *compatibility_versions].uniq
       expect(tested_versions).to contain_exactly("3.2", "3.3", "3.4")
-      expect(compatibility_versions).to contain_exactly("3.3", "3.4")
+      expect(compatibility_versions).to contain_exactly("3.2", "3.3", "3.4")
       expect(setup_step.dig("with", "ruby-version")).to eq("${{ matrix.ruby-version }}")
       expect(fast_job.dig("with", "ruby_version")).to eq("3.2")
       expect(slow_job.dig("with", "ruby_version")).to eq("3.2")
@@ -190,6 +202,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(offline_step.fetch("run")).to include(
         "bundle exec rspec",
         "spec/cpflow_spec.rb",
+        "spec/dummy_runtime_spec.rb",
         "spec/github_workflows_spec.rb",
         "spec/patches",
         "spec/core/controlplane_api_direct_spec.rb",
