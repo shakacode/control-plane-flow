@@ -201,9 +201,10 @@ module GithubFlowReadiness
         return nil if workflow_paths.empty?
 
         warn_result(
-          "Public repository `#{repo}` has no active repository Actions policy allowing `pull_request_target` " \
-          "for #{format_workflow_names(workflow_paths)} (organization-level policies are not checked). " \
-          "GitHub blocks `pull_request_target` by default in public repositories; see #{PublicRepoPolicy::DOCS_URL}."
+          "Public repository `#{repo}` active repository Actions policies do not allow `pull_request_target` " \
+          "for #{format_workflow_names(workflow_paths)} (every matching policy must include it; " \
+          "organization-level policies are not checked). GitHub blocks `pull_request_target` by default " \
+          "in public repositories; see #{PublicRepoPolicy::DOCS_URL}."
         )
       end
 

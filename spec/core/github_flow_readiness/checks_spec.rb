@@ -154,7 +154,8 @@ describe GithubFlowReadiness::Checks do
 
       expect(results.map(&:status)).to eq([:warn])
       expect(results.first.message).to include(
-        "no active repository Actions policy",
+        "active repository Actions policies do not allow `pull_request_target`",
+        "every matching policy must include it",
         "organization-level policies are not checked",
         "`cpflow-delete-review-app.yml`",
         "`cpflow-review-app-help.yml`"
