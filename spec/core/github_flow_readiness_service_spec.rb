@@ -537,6 +537,28 @@ describe GithubFlowReadinessService do
       expect(service.fetch_github_repository_visibility("shakacode/private-app")).to be_nil
     end
 
+    it "returns rate_limited when repository lookup receives 403 or 429" do
+      [Net::HTTPForbidden, Net::HTTPTooManyRequests].each do |status_class|
+        limited = build_http_response(status_class, body: JSON.generate({ "message" => "rate limit exceeded" }))
+        allow(service).to receive(:http_get).and_return(limited)
+
+        expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("rate_limited")
+      end
+    end
+
+    it "forwards custom headers through Net::HTTP#get" do
+      response = instance_double(Net::HTTPSuccess)
+      http = instance_spy(Net::HTTP)
+      headers = { "Accept" => "application/vnd.github+json" }
+
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:get).with("/repos/shakacode/demo-app", headers).and_return(response)
+
+      expect(service.send(:http_get, URI("https://api.github.com/repos/shakacode/demo-app"), headers: headers))
+        .to be(response)
+      expect(http).to have_received(:get).with("/repos/shakacode/demo-app", headers)
+    end
+
     it "warns without blocking readiness end-to-end from git origin through HTTP responses" do
       _, status = Open3.capture2("git", "-C", playground.to_s, "init", "-q")
       expect(status.success?).to be(true)
@@ -554,8 +576,8 @@ describe GithubFlowReadinessService do
 
       expect(service.blockers?).to be(false)
       expect(service.results.map(&:message).join("\n"))
-        .to include("Public repository `shakacode/demo-app` uses `pull_request_target`")
-        .and include("allow-review-app-events-in-public-repositories")
+        .to include("cpflow workflows for public repository `shakacode/demo-app` use `pull_request_target`")
+        .and include("ignore this warning if the policy is already in place")
     end
   end
 end

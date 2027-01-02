@@ -106,11 +106,23 @@ describe GithubFlowReadiness::Checks do
 
       expect(result.status).to eq(:warn)
       expect(result.message).to include(
-        "shakacode/demo-app",
+        "cpflow workflows for public repository `shakacode/demo-app`",
         "`cpflow-delete-review-app.yml`",
         "`cpflow-review-app-help.yml`",
+        "ignore this warning if the policy is already in place",
         "allow-review-app-events-in-public-repositories"
       )
+    end
+
+    it "emits an info notice when GitHub API rate limits the visibility check" do
+      allow(service).to receive(:fetch_github_repository_visibility)
+        .with("shakacode/demo-app")
+        .and_return("rate_limited")
+
+      result = described_class.new(service).call
+
+      expect(result.status).to eq(:info)
+      expect(result.message).to include("rate limited", "shakacode/demo-app", "`cpflow-delete-review-app.yml`")
     end
   end
 

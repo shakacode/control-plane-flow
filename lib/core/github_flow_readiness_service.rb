@@ -196,7 +196,10 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   # Stubbed in specs; keep public. Uses an unauthenticated request because GitHub
   # returns public repository metadata without credentials and returns 404 for private repos.
   def fetch_github_repository_visibility(repo)
-    data = parse_github_json_response(github_api_response("/repos/#{repo}"))
+    response = github_api_response("/repos/#{repo}")
+    return "rate_limited" if response.is_a?(Net::HTTPForbidden) || response.is_a?(Net::HTTPTooManyRequests)
+
+    data = parse_github_json_response(response)
     return nil unless data.is_a?(Hash)
     return data["visibility"] if data["visibility"].is_a?(String)
     return nil unless [true, false].include?(data["private"])
