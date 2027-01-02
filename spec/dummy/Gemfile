@@ -5,7 +5,7 @@ source "https://rubygems.org"
 ruby "3.2.11"
 
 # Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
-gem "rails", "~> 7.1.2"
+gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 
 # The original asset pipeline for Rails [https://github.com/rails/sprockets-rails]
 gem "sprockets-rails"
@@ -65,7 +65,7 @@ group :development do
 end
 
 group :test do
-  # Rails 7.1 test runners require the Minitest 5 interface.
+  # Keep Minitest 5 for Rails test runner compatibility.
   gem "minitest", "< 6"
 
   # Use system testing [https://guides.rubyonrails.org/testing.html#system-testing]

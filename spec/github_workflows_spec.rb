@@ -126,9 +126,112 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
     end
 
     let(:job) { workflow.fetch("jobs").fetch("rspec") }
+    let(:steps) { job.fetch("steps") }
+    let(:default_shared_step_env) do
+      {
+        "BASH_ENV" => "/dev/null",
+        "ENV" => "/dev/null",
+        "CPLN_ORG" => "shakacode-heroku-to-control-plane-ci",
+        "CPLN_TOKEN_CI" => "",
+        "GITHUB_EVENT_NAME" => "pull_request",
+        "GITHUB_REPOSITORY" => "shakacode/control-plane-flow",
+        "PR_AUTHOR" => "justin808",
+        "PR_HEAD_REPO" => "shakacode/control-plane-flow",
+        "RSPEC_SPEC_PATHS" => "",
+        "RSPEC_TEST_TAG" => "~slow"
+      }
+    end
+
+    def write_shared_step_stubs(bin_dir, log_file)
+      %w[cpln bundle].each do |tool|
+        script_path = File.join(bin_dir, tool)
+        File.write(script_path, <<~SH)
+          #!/usr/bin/env bash
+          printf '%s CPLN_ORG=%s %s\\n' "#{tool}" "${CPLN_ORG-}" "$*" >> "#{log_file}"
+        SH
+        File.chmod(0o755, script_path)
+      end
+    end
+
+    def run_shared_step(step_name, extra_env = {})
+      step = steps.find { |item| item["name"] == step_name }
+
+      Dir.mktmpdir("cpflow-rspec-shared") do |directory|
+        bin_dir = File.join(directory, "bin")
+        Dir.mkdir(bin_dir)
+        log_file = File.join(directory, "commands.log")
+        write_shared_step_stubs(bin_dir, log_file)
+        env = default_shared_step_env.merge("PATH" => "#{bin_dir}:#{ENV.fetch('PATH')}").merge(extra_env)
+        stdout, stderr, status = Open3.capture3(env, "bash", stdin_data: step.fetch("run"))
+        { stdout: stdout, stderr: stderr, status: status, log: File.exist?(log_file) ? File.read(log_file) : "" }
+      end
+    end
 
     it "leaves queue ownership to its callers" do
       expect(job).not_to have_key("concurrency")
+    end
+
+    it "skips Control Plane CLI login and runs offline unit specs on Dependabot PRs without CPLN_TOKEN_CI" do
+      env = { "PR_AUTHOR" => "dependabot[bot]" }
+      setup_result = run_shared_step("Setup Control Plane tools", env)
+      test_result = run_shared_step("Run tests", env)
+
+      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
+      expect(setup_result.fetch(:log)).to eq("")
+      expect(test_result.fetch(:status)).to be_success, test_result.inspect
+      expect(test_result.fetch(:log)).to include(
+        "bundle CPLN_ORG= exec rspec --format documentation",
+        "spec/cpflow_spec.rb",
+        "spec/dummy_runtime_spec.rb",
+        "spec/github_actions_dependency_policy_spec.rb",
+        "--tag ~docker_integration"
+      )
+      expect(test_result.fetch(:log)).not_to include("--tag ~slow")
+    end
+
+    it "skips Control Plane CLI login and runs offline unit specs on fork PRs without CPLN_TOKEN_CI" do
+      env = { "PR_HEAD_REPO" => "contributor/control-plane-flow" }
+      setup_result = run_shared_step("Setup Control Plane tools", env)
+      test_result = run_shared_step("Run tests", env)
+
+      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
+      expect(setup_result.fetch(:log)).to eq("")
+      expect(test_result.fetch(:status)).to be_success, test_result.inspect
+      expect(test_result.fetch(:log)).to include("bundle CPLN_ORG= exec rspec --format documentation")
+    end
+
+    it "fails loudly when CPLN_TOKEN_CI is empty on an internal run with CPLN_ORG configured" do
+      setup_result = run_shared_step("Setup Control Plane tools")
+      test_result = run_shared_step("Run tests")
+
+      expect(setup_result.fetch(:status)).not_to be_success
+      expect(setup_result.fetch(:stderr)).to include("CPLN_TOKEN_CI is required")
+      expect(test_result.fetch(:status)).not_to be_success
+      expect(test_result.fetch(:stderr)).to include("CPLN_TOKEN_CI is required")
+    end
+
+    it "fails loudly when CPLN_TOKEN_CI is empty for the slow integration suite" do
+      test_result = run_shared_step("Run tests", "PR_AUTHOR" => "dependabot[bot]", "RSPEC_TEST_TAG" => "slow")
+
+      expect(test_result.fetch(:status)).not_to be_success
+      expect(test_result.fetch(:stderr)).to include("CPLN_TOKEN_CI is required for slow")
+    end
+
+    it "logs in and runs the tagged credentialed suite when CPLN_TOKEN_CI is set" do
+      env = { "CPLN_TOKEN_CI" => "test-secret-token" }
+      setup_result = run_shared_step("Setup Control Plane tools", env)
+      test_result = run_shared_step("Run tests", env)
+
+      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
+      expect(setup_result.fetch(:log)).to include(
+        "cpln CPLN_ORG=shakacode-heroku-to-control-plane-ci profile create default --token test-secret-token " \
+        "--org shakacode-heroku-to-control-plane-ci",
+        "cpln CPLN_ORG=shakacode-heroku-to-control-plane-ci image docker-login"
+      )
+      expect(test_result.fetch(:status)).to be_success, test_result.inspect
+      expect(test_result.fetch(:log)).to eq(
+        "bundle CPLN_ORG=shakacode-heroku-to-control-plane-ci exec rspec --format documentation --tag ~slow\n"
+      )
     end
   end
 
