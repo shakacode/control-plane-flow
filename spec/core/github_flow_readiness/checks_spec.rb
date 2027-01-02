@@ -74,34 +74,10 @@ describe GithubFlowReadiness::Checks do
   end
 
   describe GithubFlowReadiness::Checks::PublicRepoWorkflowEvents do
-    let(:valid_policy) do
-      {
-        "enforcement" => "active",
-        "conditions" => {
-          "workflow_path" => {
-            "include" => [
-              ".github/workflows/cpflow-delete-review-app.yml",
-              ".github/workflows/cpflow-review-app-help.yml"
-            ],
-            "exclude" => []
-          }
-        },
-        "rules" => [
-          {
-            "type" => "restrict_action_events",
-            "parameters" => {
-              "allowed_events" => %w[pull_request_target issue_comment workflow_dispatch]
-            }
-          }
-        ]
-      }
-    end
-
     before do
       allow(service).to receive_messages(
         github_origin_repository: "shakacode/demo-app",
-        fetch_github_repository_visibility: "public",
-        fetch_github_actions_policies: [valid_policy]
+        fetch_github_repository_visibility: "public"
       )
     end
 
@@ -125,64 +101,15 @@ describe GithubFlowReadiness::Checks do
       expect(described_class.new(service).call).to be_nil
     end
 
-    it "passes when an active repository policy allows pull_request_target and all workflow events" do
+    it "warns when a public repository uses pull_request_target workflows" do
       result = described_class.new(service).call
 
-      expect(result.status).to eq(:pass)
+      expect(result.status).to eq(:warn)
       expect(result.message).to include(
         "shakacode/demo-app",
         "`cpflow-delete-review-app.yml`",
         "`cpflow-review-app-help.yml`",
-        "organization-level policies are not checked"
-      )
-    end
-
-    it "warns when Actions policies cannot be inspected with current permissions" do
-      allow(service).to receive(:fetch_github_actions_policies).with("shakacode/demo-app").and_return(nil)
-
-      result = described_class.new(service).call
-
-      expect(result.status).to eq(:warn)
-      expect(result.message).to include("could not be inspected with current permissions")
-      expect(result.message).to include("allow-review-app-events-in-public-repositories")
-    end
-
-    it "warns when no active repository policy allows pull_request_target" do
-      allow(service).to receive(:fetch_github_actions_policies).with("shakacode/demo-app").and_return([])
-
-      results = described_class.new(service).call
-
-      expect(results.map(&:status)).to eq([:warn])
-      expect(results.first.message).to include(
-        "active repository Actions policies do not allow `pull_request_target`",
-        "every matching policy must include it",
-        "organization-level policies are not checked",
-        "`cpflow-delete-review-app.yml`",
-        "`cpflow-review-app-help.yml`"
-      )
-    end
-
-    it "warns when a policy allows pull_request_target but omits other events used by a workflow" do
-      narrow_policy = {
-        "enforcement" => "active",
-        "conditions" => { "workflow_path" => { "include" => ["~ALL"], "exclude" => [] } },
-        "rules" => [
-          {
-            "type" => "restrict_action_events",
-            "parameters" => { "allowed_events" => %w[pull_request_target] }
-          }
-        ]
-      }
-      allow(service).to receive(:fetch_github_actions_policies).with("shakacode/demo-app").and_return([narrow_policy])
-
-      results = described_class.new(service).call
-
-      expect(results.map(&:status)).to eq([:warn])
-      expect(results.first.message).to include(
-        "`cpflow-delete-review-app.yml`",
-        "`issue_comment`",
-        "`workflow_dispatch`",
-        "allowlist"
+        "allow-review-app-events-in-public-repositories"
       )
     end
   end

@@ -474,7 +474,7 @@ describe GithubFlowReadinessService do
     expect(http).to have_received(:get).with("/api/v1/versions/rails.json")
   end
 
-  describe "GitHub repository visibility and Actions policy lookups" do
+  describe "GitHub repository visibility lookup" do
     def build_http_response(klass, body: "", headers: {})
       response = klass.new("1.1", "200", "OK")
       headers.each { |key, value| response[key] = value }
@@ -482,40 +482,22 @@ describe GithubFlowReadinessService do
       response
     end
 
-    it "reads repository visibility from the GitHub API with standard headers" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
+    it "reads repository visibility unauthenticated with standard GitHub API headers" do
       ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public", "private" => false }))
       allow(service).to receive(:http_get).and_return(ok)
 
       expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
       expect(service).to have_received(:http_get).with(
         URI("https://api.github.com/repos/shakacode/demo-app"),
-        headers: hash_including(
-          "Accept" => "application/vnd.github+json",
-          "X-GitHub-Api-Version" => "2022-11-28",
-          "Authorization" => "Bearer env-token"
-        )
+        headers: satisfy do |headers|
+          headers["Accept"] == "application/vnd.github+json" &&
+            headers["X-GitHub-Api-Version"] == "2022-11-28" &&
+            !headers.key?("Authorization")
+        end
       )
     end
 
-    it "retries repository visibility unauthenticated when a token receives 403 or 404" do
-      [Net::HTTPForbidden, Net::HTTPNotFound].each do |status_class|
-        stub_env("GH_TOKEN" => "blocked-token", "GITHUB_TOKEN" => nil)
-        current_service = described_class.new(root_path: playground)
-        rejected = build_http_response(status_class, body: JSON.generate({ "message" => "Denied" }))
-        ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public", "private" => false }))
-        allow(current_service).to receive(:http_get).and_return(rejected, ok)
-
-        expect(current_service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
-        expect(current_service).to have_received(:http_get).with(
-          URI("https://api.github.com/repos/shakacode/demo-app"),
-          headers: satisfy { |headers| !headers.key?("Authorization") }
-        )
-      end
-    end
-
     it "follows a same-host api.github.com redirect for renamed repositories" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
       redirect = build_http_response(
         Net::HTTPMovedPermanently,
         headers: { "location" => "https://api.github.com/repositories/12345" }
@@ -526,12 +508,11 @@ describe GithubFlowReadinessService do
       expect(service.fetch_github_repository_visibility("shakacode/old-name")).to eq("public")
       expect(service).to have_received(:http_get).with(
         URI("https://api.github.com/repositories/12345"),
-        headers: hash_including("Authorization" => "Bearer env-token")
+        headers: hash_including("Accept" => "application/vnd.github+json")
       )
     end
 
     it "does not follow redirects off api.github.com" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
       redirect = build_http_response(
         Net::HTTPMovedPermanently,
         headers: { "location" => "https://evil.example/repos/shakacode/demo-app" }
@@ -543,90 +524,20 @@ describe GithubFlowReadinessService do
     end
 
     it "falls back to the private boolean when visibility is omitted" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
       ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "private" => true }))
       allow(service).to receive(:http_get).and_return(ok)
 
       expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("private")
     end
 
-    it "fetches full details only for active repository Actions policies" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
-      list_ok = build_http_response(
-        Net::HTTPOK,
-        body: JSON.generate(
-          {
-            "total_count" => 2,
-            "policies" => [
-              { "id" => 10, "enforcement" => "active" },
-              { "id" => 11, "enforcement" => "evaluate" }
-            ]
-          }
-        )
-      )
-      detail_ok = build_http_response(
-        Net::HTTPOK,
-        body: JSON.generate({ "id" => 10, "enforcement" => "active", "rules" => [] })
-      )
-      allow(service).to receive(:http_get).and_return(list_ok, detail_ok)
-
-      expect(service.fetch_github_actions_policies("shakacode/demo-app"))
-        .to eq([{ "id" => 10, "enforcement" => "active", "rules" => [] }])
-      expect(service).to have_received(:http_get).with(
-        URI("https://api.github.com/repos/shakacode/demo-app/actions/policies?per_page=100&page=1&has_parents=false"),
-        headers: hash_including("Authorization" => "Bearer env-token")
-      )
-      expect(service).to have_received(:http_get).with(
-        URI("https://api.github.com/repos/shakacode/demo-app/actions/policies/10"),
-        headers: hash_including("Authorization" => "Bearer env-token")
-      )
-    end
-
-    it "returns nil for Actions policies when unauthenticated" do
-      allow(service).to receive(:github_api_token).and_return(nil)
-
-      expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
-    end
-
-    it "returns nil when the policy list endpoint returns 403 or 404" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
+    it "returns nil when repository lookup returns 404" do
       not_found = build_http_response(Net::HTTPNotFound, body: JSON.generate({ "message" => "Not Found" }))
       allow(service).to receive(:http_get).and_return(not_found)
 
-      expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
-    end
-
-    it "returns nil when an active policy detail request fails" do
-      stub_env("GH_TOKEN" => "env-token", "GITHUB_TOKEN" => nil)
-      list_ok = build_http_response(
-        Net::HTTPOK,
-        body: JSON.generate({ "total_count" => 1, "policies" => [{ "id" => 10, "enforcement" => "active" }] })
-      )
-      forbidden = build_http_response(Net::HTTPForbidden, body: JSON.generate({ "message" => "Forbidden" }))
-      allow(service).to receive(:http_get).and_return(list_ok, forbidden)
-
-      expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
-    end
-
-    it "falls back from environment variables to gh auth token" do
-      stub_env("GH_TOKEN" => "", "GITHUB_TOKEN" => "")
-      status = instance_double(Process::Status, success?: true)
-      allow(Open3).to receive(:capture2).and_return(["cli-token\n", status])
-
-      expect(service.send(:github_api_token)).to eq("cli-token")
-    end
-
-    it "returns nil when Actions policies exceed the pagination limit" do
-      allow(service).to receive_messages(
-        github_api_token: "test-token",
-        github_api_get: { "total_count" => 999, "policies" => [{ "id" => 1, "enforcement" => "active" }] }
-      )
-
-      expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
+      expect(service.fetch_github_repository_visibility("shakacode/private-app")).to be_nil
     end
 
     it "warns without blocking readiness end-to-end from git origin through HTTP responses" do
-      stub_env("GH_TOKEN" => "blocked-token", "GITHUB_TOKEN" => nil)
       _, status = Open3.capture2("git", "-C", playground.to_s, "init", "-q")
       expect(status.success?).to be(true)
       _, status = Open3.capture2(
@@ -638,14 +549,13 @@ describe GithubFlowReadinessService do
       allow(service).to receive(:fetch_rubygems_versions).with("react_on_rails").and_return(["16.4.0"])
       allow(service).to receive(:fetch_npm_versions).with("react-on-rails").and_return(["16.4.0"])
 
-      unauthorized = build_http_response(Net::HTTPUnauthorized, body: JSON.generate({ "message" => "Bad credentials" }))
       public_ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public" }))
-      allow(service).to receive(:http_get).and_return(unauthorized, public_ok, unauthorized)
+      allow(service).to receive(:http_get).and_return(public_ok)
 
       expect(service.blockers?).to be(false)
       expect(service.results.map(&:message).join("\n"))
         .to include("Public repository `shakacode/demo-app` uses `pull_request_target`")
-        .and include("could not be inspected with current permissions")
+        .and include("allow-review-app-events-in-public-repositories")
     end
   end
 end

@@ -42,8 +42,6 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
 
   PUBLIC_RUBYGEMS_REMOTE = "https://rubygems.org"
   GITHUB_API_BASE = "https://api.github.com"
-  GITHUB_POLICY_MAX_PAGES = 5
-  GITHUB_VISIBILITY_RETRY_STATUSES = [Net::HTTPUnauthorized, Net::HTTPForbidden, Net::HTTPNotFound].freeze
   REGISTRY_FETCH_THREADS = 8
   REGISTRY_FETCH_TIMEOUT_SECONDS = 60
 
@@ -192,33 +190,18 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   def github_origin_repository
     return @github_origin_repository if instance_variable_defined?(:@github_origin_repository)
 
-    @github_origin_repository = GithubFlowReadiness::PublicRepoPolicy.origin_repository(root_path)
+    @github_origin_repository = GithubFlowReadiness::PublicRepoWorkflows.origin_repository(root_path)
   end
 
-  # Stubbed in specs; keep public.
+  # Stubbed in specs; keep public. Uses an unauthenticated request because GitHub
+  # returns public repository metadata without credentials and returns 404 for private repos.
   def fetch_github_repository_visibility(repo)
-    response = github_api_response("/repos/#{repo}")
-    if retry_visibility_unauthenticated?(response)
-      response = github_api_response("/repos/#{repo}", authenticated: false)
-    end
-    data = parse_github_json_response(response)
+    data = parse_github_json_response(github_api_response("/repos/#{repo}"))
     return nil unless data.is_a?(Hash)
     return data["visibility"] if data["visibility"].is_a?(String)
     return nil unless [true, false].include?(data["private"])
 
     data["private"] ? "private" : "public"
-  end
-
-  # Stubbed in specs; keep public. Returns full policy hashes for active policies,
-  # or nil when repository Actions policies cannot be read with current permissions.
-  def fetch_github_actions_policies(repo)
-    return nil unless github_api_token
-
-    summaries = fetch_github_actions_policy_summaries(repo)
-    return nil unless summaries
-
-    active = summaries.select { |policy| policy.is_a?(Hash) && policy["enforcement"] == "active" }
-    fetch_github_actions_policy_details(repo, active)
   end
 
   private
@@ -430,13 +413,9 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     nil
   end
 
-  def github_api_get(path, authenticated: true)
-    parse_github_json_response(github_api_response(path, authenticated: authenticated))
-  end
-
-  def github_api_response(path, authenticated: true)
+  def github_api_response(path)
     uri = URI("#{GITHUB_API_BASE}#{path}")
-    headers = github_api_headers(authenticated: authenticated)
+    headers = github_api_headers
     response = http_get(uri, headers: headers)
     return response unless response.is_a?(Net::HTTPRedirection)
 
@@ -463,74 +442,12 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     nil
   end
 
-  def retry_visibility_unauthenticated?(response)
-    github_api_token && GITHUB_VISIBILITY_RETRY_STATUSES.any? { |klass| response.is_a?(klass) }
-  end
-
-  def github_api_headers(authenticated: true)
-    headers = {
+  def github_api_headers
+    {
       "Accept" => "application/vnd.github+json",
       "X-GitHub-Api-Version" => "2022-11-28",
       "User-Agent" => "cpflow/#{Cpflow::VERSION}"
     }
-    token = authenticated ? github_api_token : nil
-    headers["Authorization"] = "Bearer #{token}" if token
-    headers
-  end
-
-  def github_api_token
-    return @github_api_token if instance_variable_defined?(:@github_api_token)
-
-    @github_api_token = resolve_github_api_token
-  end
-
-  def resolve_github_api_token
-    env_github_api_token || gh_cli_auth_token
-  end
-
-  def env_github_api_token
-    %w[GH_TOKEN GITHUB_TOKEN].each do |env_var|
-      token = ENV.fetch(env_var, "").strip
-      return token unless token.empty?
-    end
-    nil
-  end
-
-  def gh_cli_auth_token
-    stdout, status = Open3.capture2(
-      { "GH_PROMPT_DISABLED" => "1" },
-      "gh", "auth", "token", "--hostname", "github.com",
-      stdin_data: "", err: File::NULL
-    )
-    token = stdout.strip
-    status.success? && !token.empty? ? token : nil
-  rescue Errno::ENOENT
-    nil
-  end
-
-  def fetch_github_actions_policy_summaries(repo)
-    summaries = []
-    1.upto(GITHUB_POLICY_MAX_PAGES) do |page|
-      data = github_api_get("/repos/#{repo}/actions/policies?per_page=100&page=#{page}&has_parents=false")
-      return nil unless data.is_a?(Hash) && data["policies"].is_a?(Array)
-
-      summaries.concat(data["policies"])
-      total = data["total_count"].to_i
-      return summaries if data["policies"].empty? || summaries.length >= total
-    end
-    nil
-  end
-
-  def fetch_github_actions_policy_details(repo, active_summaries)
-    active_summaries.each_with_object([]) do |summary, details|
-      policy_id = summary["id"]
-      return nil unless policy_id.is_a?(Integer) && policy_id.positive?
-
-      detail = github_api_get("/repos/#{repo}/actions/policies/#{policy_id}")
-      return nil unless detail.is_a?(Hash)
-
-      details << detail
-    end
   end
 
   def build_http_client(uri)
