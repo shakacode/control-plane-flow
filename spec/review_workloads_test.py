@@ -378,6 +378,16 @@ class ReviewTests(unittest.TestCase):
         sleep.assert_not_called()
 
     @patch("review_workloads.time.sleep")
+    def test_exhausted_transient_read_before_stop_write_exits_nothing_written(self, sleep):
+        policy = json.dumps({"images": {"web": "web"}})
+        self.lock.request.side_effect = Transient("HTTP 502")
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_main("stop", policy)
+        self.assertEqual(stopped.exception.code, review_workloads.NOTHING_WRITTEN)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 5])
+        self.assertFalse(self.writes)
+
+    @patch("review_workloads.time.sleep")
     def test_failed_patch_is_sent_only_once(self, sleep):
         self.app.preflight(self.roles, "stop")
         patch_calls = 0

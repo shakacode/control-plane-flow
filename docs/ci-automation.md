@@ -1073,9 +1073,11 @@ The job repeats that resume step just before template refresh. Before deployment
 including after a fresh setup, it rejects any suspension. During `resume`, `check`,
 and cleanup `stop`, brief Control Plane API failures (HTTP 408, 429, or 5xx,
 timeouts, or truncated responses) on lock, app, or workload reads are retried up
-to twice after 2 and 5 seconds; repeated failures still fail closed and retain
-the lock, while `404`, lock-ownership errors, and `PATCH` writes are never
-retried. After the existing endpoint check, the job uses
+to twice after 2 and 5 seconds; repeated failures still fail closed (retaining
+the lock for `resume`, `check`, or a `stop` after a write may have started, and
+releasing it for a `stop` before its first write), while `404`, lock-ownership
+errors, and `PATCH` writes are never retried. After the existing endpoint check,
+the job uses
 the Control Plane CLI to verify a single current regional rollout,
 fully ready replicas, drained older versions and configured and running images.
 The check tries up to twelve times with a five-minute outer timeout. Brief API
