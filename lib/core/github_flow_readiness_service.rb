@@ -511,7 +511,7 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   def fetch_github_actions_policy_summaries(repo)
     summaries = []
     1.upto(GITHUB_POLICY_MAX_PAGES) do |page|
-      data = github_api_get("/repos/#{repo}/actions/policies?per_page=100&page=#{page}")
+      data = github_api_get("/repos/#{repo}/actions/policies?per_page=100&page=#{page}&has_parents=false")
       return nil unless data.is_a?(Hash) && data["policies"].is_a?(Array)
 
       summaries.concat(data["policies"])

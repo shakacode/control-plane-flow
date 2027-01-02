@@ -498,17 +498,20 @@ describe GithubFlowReadinessService do
       )
     end
 
-    it "retries repository visibility unauthenticated when a token receives 401 or 403" do
-      stub_env("GH_TOKEN" => "blocked-token", "GITHUB_TOKEN" => nil)
-      forbidden = build_http_response(Net::HTTPForbidden, body: JSON.generate({ "message" => "Forbidden" }))
-      ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public", "private" => false }))
-      allow(service).to receive(:http_get).and_return(forbidden, ok)
+    it "retries repository visibility unauthenticated when a token receives 403 or 404" do
+      [Net::HTTPForbidden, Net::HTTPNotFound].each do |status_class|
+        stub_env("GH_TOKEN" => "blocked-token", "GITHUB_TOKEN" => nil)
+        current_service = described_class.new(root_path: playground)
+        rejected = build_http_response(status_class, body: JSON.generate({ "message" => "Denied" }))
+        ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public", "private" => false }))
+        allow(current_service).to receive(:http_get).and_return(rejected, ok)
 
-      expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
-      expect(service).to have_received(:http_get).with(
-        URI("https://api.github.com/repos/shakacode/demo-app"),
-        headers: satisfy { |headers| !headers.key?("Authorization") }
-      )
+        expect(current_service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
+        expect(current_service).to have_received(:http_get).with(
+          URI("https://api.github.com/repos/shakacode/demo-app"),
+          headers: satisfy { |headers| !headers.key?("Authorization") }
+        )
+      end
     end
 
     it "follows a same-host api.github.com redirect for renamed repositories" do
@@ -570,7 +573,7 @@ describe GithubFlowReadinessService do
       expect(service.fetch_github_actions_policies("shakacode/demo-app"))
         .to eq([{ "id" => 10, "enforcement" => "active", "rules" => [] }])
       expect(service).to have_received(:http_get).with(
-        URI("https://api.github.com/repos/shakacode/demo-app/actions/policies?per_page=100&page=1"),
+        URI("https://api.github.com/repos/shakacode/demo-app/actions/policies?per_page=100&page=1&has_parents=false"),
         headers: hash_including("Authorization" => "Bearer env-token")
       )
       expect(service).to have_received(:http_get).with(
