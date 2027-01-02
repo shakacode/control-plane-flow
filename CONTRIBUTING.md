@@ -51,16 +51,15 @@ these references. Grouped version updates keep these pins current without openin
 See [GitHub’s action vulnerability monitoring limitations](https://docs.github.com/en/actions/reference/security/secure-use#monitoring-the-actions-in-your-workflows).
 For each pin update, verify that the release tag resolves to the proposed commit, review the upstream release and diff,
 and keep the version comment synchronized with the pin.
-Dependabot-authored and fork pull requests receive no repository secrets, so `RSpec (Fast)` skips
-`Setup Control Plane tools`, records that omission in the GitHub step summary, and runs the credential-free offline
-unit suite instead of failing on unauthenticated `cpln` login. Because those runs omit live Control Plane specs and
-the 84% full-suite coverage floor, a maintainer must run the full credentialed suite before merging (for example via
-a superseding maintainer pull request). Both `RSpec (Fast)` and the `Ruby 3.3 compatibility` and
-`Ruby 3.4 compatibility` jobs run `spec/github_actions_dependency_policy_spec.rb`, so a bump that leaves
-`.github/actions/**`, the generated templates, or the `EXPECTED_CPFLOW_CHECKOUT_ACTION` constant behind still fails
-there. A Dependabot bump that omits any of the four pin sites is therefore never merged directly: a maintainer opens
-a pull request that supersedes it and lands the same pin. That maintainer pull request must update the pin in all
-four places, or CI fails:
+Dependabot-authored and fork pull requests receive no repository secrets, so `RSpec (Fast)` is skipped there
+instead of failing at `Setup Control Plane tools`. The credential-free `Ruby 3.2 compatibility`,
+`Ruby 3.3 compatibility`, and `Ruby 3.4 compatibility` jobs run `spec/github_actions_dependency_policy_spec.rb` and
+the offline unit suite, so a bump that leaves `.github/actions/**`, the generated templates, or the
+`EXPECTED_CPFLOW_CHECKOUT_ACTION` constant behind still fails there. Because those runs skip the live Control Plane
+suite and 84% coverage floor, a maintainer must still verify the full credentialed suite before merging (for example
+via a superseding maintainer pull request). A Dependabot bump that omits any of the four pin sites is therefore
+never merged directly: a maintainer opens a pull request that supersedes it and lands the same pin. That maintainer
+pull request must update the pin in all four places, or CI fails:
 
 - `.github/workflows/**` and `.github/actions/**` — the workflows that actually run in this repository.
 - `lib/github_flow_templates/.github/workflows/**` — the workflows generated into downstream repositories.

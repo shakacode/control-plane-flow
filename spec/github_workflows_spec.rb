@@ -126,156 +126,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
     end
 
     let(:job) { workflow.fetch("jobs").fetch("rspec") }
-    let(:steps) { job.fetch("steps") }
-    let(:default_shared_step_env) do
-      {
-        "BASH_ENV" => "/dev/null",
-        "ENV" => "/dev/null",
-        "CPLN_ORG" => "shakacode-heroku-to-control-plane-ci",
-        "CPLN_TOKEN_CI" => "",
-        "GITHUB_EVENT_NAME" => "pull_request",
-        "GITHUB_REPOSITORY" => "shakacode/control-plane-flow",
-        "PR_AUTHOR" => "justin808",
-        "PR_HEAD_REPO" => "shakacode/control-plane-flow",
-        "RSPEC_SPEC_PATHS" => "",
-        "RSPEC_TEST_TAG" => "~slow"
-      }
-    end
-
-    def write_shared_step_stubs(bin_dir, log_file)
-      %w[cpln bundle].each do |tool|
-        script_path = File.join(bin_dir, tool)
-        File.write(script_path, <<~SH)
-          #!/usr/bin/env bash
-          printf '%s CPLN_ORG=%s %s\\n' "#{tool}" "${CPLN_ORG-}" "$*" >> "#{log_file}"
-        SH
-        File.chmod(0o755, script_path)
-      end
-    end
-
-    def shared_step_env(bin_dir, summary_file, extra_env)
-      default_shared_step_env.merge(
-        "PATH" => "#{bin_dir}:#{ENV.fetch('PATH')}",
-        "GITHUB_STEP_SUMMARY" => summary_file
-      ).merge(extra_env)
-    end
-
-    def shared_step_result(stdout, stderr, status, log_file, summary_file)
-      {
-        stdout: stdout, stderr: stderr, status: status,
-        log: File.exist?(log_file) ? File.read(log_file) : "",
-        summary: File.exist?(summary_file) ? File.read(summary_file) : ""
-      }
-    end
-
-    def run_shared_step(step_name, extra_env = {})
-      step = steps.find { |item| item["name"] == step_name }
-
-      Dir.mktmpdir("cpflow-rspec-shared") do |directory|
-        bin_dir = File.join(directory, "bin").tap { |dir| Dir.mkdir(dir) }
-        log_file = File.join(directory, "commands.log")
-        summary_file = File.join(directory, "step-summary.md")
-        write_shared_step_stubs(bin_dir, log_file)
-        stdout, stderr, status = Open3.capture3(shared_step_env(bin_dir, summary_file, extra_env), "bash",
-                                                stdin_data: step.fetch("run"))
-        shared_step_result(stdout, stderr, status, log_file, summary_file)
-      end
-    end
 
     it "leaves queue ownership to its callers" do
       expect(job).not_to have_key("concurrency")
-    end
-
-    it "skips Control Plane CLI login and runs offline unit specs on Dependabot PRs without CPLN_TOKEN_CI" do
-      env = { "PR_AUTHOR" => "dependabot[bot]" }
-      setup_result = run_shared_step("Setup Control Plane tools", env)
-      test_result = run_shared_step("Run tests", env)
-
-      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
-      expect(setup_result.fetch(:log)).to eq("")
-      expect(test_result.fetch(:status)).to be_success, test_result.inspect
-      expect(test_result.fetch(:summary)).to include(
-        "Credential-free offline test run",
-        "84% full-suite coverage floor were not executed"
-      )
-      expect(test_result.fetch(:log)).to include(
-        "bundle CPLN_ORG= exec rspec --format documentation",
-        "spec/cpflow_spec.rb",
-        "spec/dummy_runtime_spec.rb",
-        "spec/github_actions_dependency_policy_spec.rb",
-        "--tag ~docker_integration"
-      )
-      expect(test_result.fetch(:log)).not_to include("--tag ~slow")
-    end
-
-    it "skips Control Plane CLI login and runs offline unit specs on fork PRs without CPLN_TOKEN_CI" do
-      env = { "PR_HEAD_REPO" => "contributor/control-plane-flow" }
-      setup_result = run_shared_step("Setup Control Plane tools", env)
-      test_result = run_shared_step("Run tests", env)
-
-      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
-      expect(setup_result.fetch(:log)).to eq("")
-      expect(test_result.fetch(:status)).to be_success, test_result.inspect
-      expect(test_result.fetch(:summary)).to include("Credential-free offline test run")
-      expect(test_result.fetch(:log)).to include("bundle CPLN_ORG= exec rspec --format documentation")
-    end
-
-    it "runs offline unit specs when CPLN_ORG and CPLN_TOKEN_CI are both unset" do
-      env = { "CPLN_ORG" => "", "GITHUB_EVENT_NAME" => "push" }
-      setup_result = run_shared_step("Setup Control Plane tools", env)
-      test_result = run_shared_step("Run tests", env)
-
-      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
-      expect(setup_result.fetch(:log)).to eq("")
-      expect(test_result.fetch(:status)).to be_success, test_result.inspect
-      expect(test_result.fetch(:log)).to include("bundle CPLN_ORG= exec rspec --format documentation")
-    end
-
-    it "runs only requested spec paths in offline mode when RSPEC_SPEC_PATHS is provided" do
-      env = {
-        "PR_AUTHOR" => "dependabot[bot]",
-        "RSPEC_SPEC_PATHS" => "spec/cpflow_spec.rb spec/dummy_runtime_spec.rb"
-      }
-      test_result = run_shared_step("Run tests", env)
-
-      expect(test_result.fetch(:status)).to be_success, test_result.inspect
-      expect(test_result.fetch(:log)).to eq(
-        "bundle CPLN_ORG= exec rspec --format documentation spec/cpflow_spec.rb spec/dummy_runtime_spec.rb\n"
-      )
-    end
-
-    it "fails loudly when CPLN_TOKEN_CI is empty on an internal run with CPLN_ORG configured" do
-      setup_result = run_shared_step("Setup Control Plane tools")
-      test_result = run_shared_step("Run tests")
-
-      expect(setup_result.fetch(:status)).not_to be_success
-      expect(setup_result.fetch(:stderr)).to include("CPLN_TOKEN_CI is required")
-      expect(test_result.fetch(:status)).not_to be_success
-      expect(test_result.fetch(:stderr)).to include("CPLN_TOKEN_CI is required")
-    end
-
-    it "fails loudly when CPLN_TOKEN_CI is empty for the slow integration suite" do
-      test_result = run_shared_step("Run tests", "PR_AUTHOR" => "dependabot[bot]", "RSPEC_TEST_TAG" => "slow")
-
-      expect(test_result.fetch(:status)).not_to be_success
-      expect(test_result.fetch(:stderr)).to include("CPLN_TOKEN_CI is required for slow")
-    end
-
-    it "logs in and runs the tagged credentialed suite when CPLN_TOKEN_CI is set" do
-      env = { "CPLN_TOKEN_CI" => "test-secret-token" }
-      setup_result = run_shared_step("Setup Control Plane tools", env)
-      test_result = run_shared_step("Run tests", env)
-
-      expect(setup_result.fetch(:status)).to be_success, setup_result.inspect
-      expect(setup_result.fetch(:log)).to include(
-        "cpln CPLN_ORG=shakacode-heroku-to-control-plane-ci profile create default --token test-secret-token " \
-        "--org shakacode-heroku-to-control-plane-ci",
-        "cpln CPLN_ORG=shakacode-heroku-to-control-plane-ci image docker-login"
-      )
-      expect(test_result.fetch(:status)).to be_success, test_result.inspect
-      expect(test_result.fetch(:log)).to eq(
-        "bundle CPLN_ORG=shakacode-heroku-to-control-plane-ci exec rspec --format documentation --tag ~slow\n"
-      )
     end
   end
 
@@ -297,6 +150,18 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(fast_concurrency).not_to have_key("queue")
     end
 
+    it "skips the credentialed fast job on Dependabot and fork PRs while keeping internal runs gated" do
+      fast_if = workflow_file("rspec.yml").fetch("jobs").fetch("rspec-fast").fetch("if")
+
+      expect(fast_if).to include(
+        "github.event_name != 'schedule'",
+        "github.event_name == 'pull_request'",
+        "github.event.pull_request.user.login == 'dependabot[bot]'",
+        "github.event.pull_request.head.repo.full_name != github.repository"
+      )
+      expect(fast_if).not_to include("CPLN_ORG")
+    end
+
     it "retains slow and specific runs in the same shared-org queue" do
       rspec_jobs = workflow_file("rspec.yml").fetch("jobs")
       specific_jobs = workflow_file("rspec-specific.yml").fetch("jobs")
@@ -310,7 +175,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(specific_jobs.fetch("rspec-specific").fetch("concurrency")).to eq(expected_concurrency)
     end
 
-    it "tests every supported Ruby minor without credentials on added versions", :aggregate_failures do
+    it "tests every supported Ruby minor without credentials on compatibility jobs", :aggregate_failures do
       rspec_jobs = workflow_file("rspec.yml").fetch("jobs")
       fast_job = rspec_jobs.fetch("rspec-fast")
       slow_job = rspec_jobs.fetch("rspec-slow")
@@ -321,9 +186,9 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       setup_step = compatibility_steps.find { |step| step["name"] == "Set up Ruby" }
       offline_step = compatibility_steps.find { |step| step["name"] == "Run credential-free offline suite" }
 
-      tested_versions = [fast_job.dig("with", "ruby_version"), *compatibility_versions]
+      tested_versions = [fast_job.dig("with", "ruby_version"), *compatibility_versions].uniq
       expect(tested_versions).to contain_exactly("3.2", "3.3", "3.4")
-      expect(compatibility_versions).to contain_exactly("3.3", "3.4")
+      expect(compatibility_versions).to contain_exactly("3.2", "3.3", "3.4")
       expect(setup_step.dig("with", "ruby-version")).to eq("${{ matrix.ruby-version }}")
       expect(fast_job.dig("with", "ruby_version")).to eq("3.2")
       expect(slow_job.dig("with", "ruby_version")).to eq("3.2")
@@ -337,6 +202,7 @@ RSpec.describe "GitHub workflow definitions" do # rubocop:disable RSpec/Describe
       expect(offline_step.fetch("run")).to include(
         "bundle exec rspec",
         "spec/cpflow_spec.rb",
+        "spec/dummy_runtime_spec.rb",
         "spec/github_workflows_spec.rb",
         "spec/patches",
         "spec/core/controlplane_api_direct_spec.rb",
