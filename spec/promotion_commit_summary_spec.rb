@@ -39,13 +39,21 @@ describe "Production promotion commit summary" do # rubocop:disable RSpec/Descri
       BASH
       File.write("#{dir}/timeout", "#!/bin/sh\nshift\nexec \"$@\"\n")
       FileUtils.chmod(0o755, "#{dir}/timeout")
-      File.write("#{dir}/cpln", "#!/bin/sh\nprintf '%s' \"$TEST_WORKLOAD\"\n")
+      File.write("#{dir}/cpln", <<~BASH)
+        #!/bin/sh
+        case "$1 $2" in
+          "workload get") printf '%s' "$TEST_WORKLOAD" ;;
+          "image get") printf '%s' "$TEST_IMAGE" ;;
+          *) exit 2 ;;
+        esac
+      BASH
       FileUtils.chmod(0o755, "#{dir}/cpln")
       FileUtils.chmod(0o755, "#{dir}/gh")
       env = {
         "PATH" => "#{dir}:#{ENV.fetch('PATH')}", "BASH_ENV" => "/dev/null",
         "CPLN_ORG_STAGING" => "stage", "STAGING_APP_NAME" => "app-stage", "PRIMARY_WORKLOAD" => "rails",
         "TEST_WORKLOAD" => JSON.generate(spec: { containers: [{ image: staging_image }] }),
+        "TEST_IMAGE" => JSON.generate(digest: "sha256:#{'d' * 64}"),
         "TEST_RELEASES" => JSON.generate(releases),
         "TEST_BASELINE" => JSON.generate(sha: production_sha),
         "GH_TOKEN" => "fixture-token", "GH_REPO" => "example/app",

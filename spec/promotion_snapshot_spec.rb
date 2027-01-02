@@ -59,7 +59,7 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
         "CPLN_ORG_STAGING" => "staging"
       }
 
-      _, stderr, status = verify_snapshot(preview_image: tag, current_image: tag, baseline: sha,
+      _, stderr, status = verify_snapshot(preview_image: image, current_image: tag, baseline: sha,
                                           production_image: "app:v1_#{sha}", **extra_env)
 
       expect(status).to be_success, stderr
@@ -70,12 +70,12 @@ describe "Approved promotion snapshot", :aggregate_failures do # rubocop:disable
 
       File.delete(output)
       without_hook = extra_env.merge("PRE_DEPLOY_HOOK_PRESENT" => "false")
-      _, stderr, status = verify_snapshot(preview_image: tag, current_image: tag, baseline: sha,
+      _, stderr, status = verify_snapshot(preview_image: image, current_image: tag, baseline: sha,
                                           production_image: "app:v1_#{sha}", **without_hook)
       expect(status).to be_success, stderr
       expect(File.readlines(output, chomp: true)).to include("pinned_staging_image=#{image}")
 
-      stdout, _, status = verify_snapshot(preview_image: tag, current_image: tag, baseline: sha,
+      stdout, _, status = verify_snapshot(preview_image: image, current_image: tag, baseline: sha,
                                           production_image: "app:v1_#{sha}",
                                           **without_hook, "CPLN_TOKEN_STAGING" => "rejected")
       expect(status).not_to be_success
