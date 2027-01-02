@@ -73,6 +73,59 @@ describe GithubFlowReadiness::Checks do
     end
   end
 
+  describe GithubFlowReadiness::Checks::PublicRepoWorkflowEvents do
+    before do
+      allow(service).to receive_messages(
+        github_origin_repository: "shakacode/demo-app",
+        fetch_github_repository_visibility: "public"
+      )
+    end
+
+    it "returns nil when existing workflows do not use pull_request_target" do
+      path = playground.join(".github/workflows/cpflow-deploy-staging.yml")
+      FileUtils.mkdir_p(path.dirname)
+      path.write("on:\n  push:\n")
+
+      expect(described_class.new(service).call).to be_nil
+    end
+
+    it "returns nil when there is no GitHub origin remote" do
+      allow(service).to receive(:github_origin_repository).and_return(nil)
+
+      expect(described_class.new(service).call).to be_nil
+    end
+
+    it "returns nil for private or internal repositories" do
+      allow(service).to receive(:fetch_github_repository_visibility).with("shakacode/demo-app").and_return("private")
+
+      expect(described_class.new(service).call).to be_nil
+    end
+
+    it "warns when a public repository uses pull_request_target workflows" do
+      result = described_class.new(service).call
+
+      expect(result.status).to eq(:warn)
+      expect(result.message).to include(
+        "cpflow workflows for public repository `shakacode/demo-app`",
+        "`cpflow-delete-review-app.yml`",
+        "`cpflow-review-app-help.yml`",
+        "ignore this warning if the policy is already in place",
+        "allow-review-app-events-in-public-repositories"
+      )
+    end
+
+    it "emits an info notice when GitHub API rate limits the visibility check" do
+      allow(service).to receive(:fetch_github_repository_visibility)
+        .with("shakacode/demo-app")
+        .and_return("rate_limited")
+
+      result = described_class.new(service).call
+
+      expect(result.status).to eq(:info)
+      expect(result.message).to include("rate limited", "shakacode/demo-app", "`cpflow-delete-review-app.yml`")
+    end
+  end
+
   describe GithubFlowReadiness::Checks::RubyVersion do
     def result_for(version)
       allow(service).to receive(:inferred_ruby_version)

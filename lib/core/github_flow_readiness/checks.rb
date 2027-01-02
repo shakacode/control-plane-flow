@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "public_repo_workflows"
+
 module GithubFlowReadiness
   Result = Struct.new(:status, :message, keyword_init: true)
 
@@ -149,6 +151,43 @@ module GithubFlowReadiness
 
       def list(workflows)
         workflows.map { |name, version| "#{name} (#{version})" }.join(", ")
+      end
+    end
+
+    class PublicRepoWorkflowEvents < Base
+      def call
+        affected = PublicRepoWorkflows.affected_workflows(root_path)
+        return nil if affected.empty?
+
+        repo = service.github_origin_repository
+        return nil unless repo
+
+        case service.fetch_github_repository_visibility(repo)
+        when "public"
+          public_repo_warning(repo, affected)
+        when "rate_limited"
+          rate_limited_info(repo, affected)
+        end
+      end
+
+      private
+
+      def public_repo_warning(repo, affected)
+        warn_result(
+          "cpflow workflows for public repository `#{repo}` use `pull_request_target` in " \
+          "#{format_path_list(affected)}. GitHub blocks `pull_request_target` by default in public " \
+          "repositories unless an active Actions policy allows those workflows and their events. " \
+          "cpflow cannot inspect Actions policies; ignore this warning if the policy is already in place. " \
+          "See #{PublicRepoWorkflows::DOCS_URL}."
+        )
+      end
+
+      def rate_limited_info(repo, affected)
+        info_result(
+          "Could not verify whether `#{repo}` is public on GitHub (API rate limited). If it is public, " \
+          "ensure an active Actions policy allows `pull_request_target` in #{format_path_list(affected)}. " \
+          "See #{PublicRepoWorkflows::DOCS_URL}."
+        )
       end
     end
 

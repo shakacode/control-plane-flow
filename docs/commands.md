@@ -273,6 +273,7 @@ Checks the current repository for common rollout blockers before adding the Cont
 - installable exact-pinned direct gem and npm package versions
 - production Dockerfile presence and SQLite production hints
 - generated workflows that pin a different cpflow release than the installed gem
+- public GitHub repositories whose review-app workflows use `pull_request_target`
 
 ```sh
 # Checks the current repo for common rollout blockers

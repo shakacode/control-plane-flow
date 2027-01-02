@@ -473,4 +473,111 @@ describe GithubFlowReadinessService do
     expect(http).to have_received(:read_timeout=).with(5)
     expect(http).to have_received(:get).with("/api/v1/versions/rails.json")
   end
+
+  describe "GitHub repository visibility lookup" do
+    def build_http_response(klass, body: "", headers: {})
+      response = klass.new("1.1", "200", "OK")
+      headers.each { |key, value| response[key] = value }
+      allow(response).to receive(:body).and_return(body)
+      response
+    end
+
+    it "reads repository visibility unauthenticated with standard GitHub API headers" do
+      ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public", "private" => false }))
+      allow(service).to receive(:http_get).and_return(ok)
+
+      expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
+      expect(service).to have_received(:http_get).with(
+        URI("https://api.github.com/repos/shakacode/demo-app"),
+        headers: satisfy do |headers|
+          headers["Accept"] == "application/vnd.github+json" &&
+            headers["X-GitHub-Api-Version"] == "2022-11-28" &&
+            !headers.key?("Authorization")
+        end
+      )
+    end
+
+    it "follows a same-host api.github.com redirect for renamed repositories" do
+      redirect = build_http_response(
+        Net::HTTPMovedPermanently,
+        headers: { "location" => "https://api.github.com/repositories/12345" }
+      )
+      ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public" }))
+      allow(service).to receive(:http_get).and_return(redirect, ok)
+
+      expect(service.fetch_github_repository_visibility("shakacode/old-name")).to eq("public")
+      expect(service).to have_received(:http_get).with(
+        URI("https://api.github.com/repositories/12345"),
+        headers: hash_including("Accept" => "application/vnd.github+json")
+      )
+    end
+
+    it "does not follow redirects off api.github.com" do
+      redirect = build_http_response(
+        Net::HTTPMovedPermanently,
+        headers: { "location" => "https://evil.example/repos/shakacode/demo-app" }
+      )
+      allow(service).to receive(:http_get).and_return(redirect)
+
+      expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to be_nil
+      expect(service).to have_received(:http_get).once
+    end
+
+    it "falls back to the private boolean when visibility is omitted" do
+      ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "private" => true }))
+      allow(service).to receive(:http_get).and_return(ok)
+
+      expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("private")
+    end
+
+    it "returns nil when repository lookup returns 404" do
+      not_found = build_http_response(Net::HTTPNotFound, body: JSON.generate({ "message" => "Not Found" }))
+      allow(service).to receive(:http_get).and_return(not_found)
+
+      expect(service.fetch_github_repository_visibility("shakacode/private-app")).to be_nil
+    end
+
+    it "returns rate_limited when repository lookup receives 403 or 429" do
+      [Net::HTTPForbidden, Net::HTTPTooManyRequests].each do |status_class|
+        limited = build_http_response(status_class, body: JSON.generate({ "message" => "rate limit exceeded" }))
+        allow(service).to receive(:http_get).and_return(limited)
+
+        expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("rate_limited")
+      end
+    end
+
+    it "forwards custom headers through Net::HTTP#get" do
+      response = instance_double(Net::HTTPSuccess)
+      http = instance_spy(Net::HTTP)
+      headers = { "Accept" => "application/vnd.github+json" }
+
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:get).with("/repos/shakacode/demo-app", headers).and_return(response)
+
+      expect(service.send(:http_get, URI("https://api.github.com/repos/shakacode/demo-app"), headers: headers))
+        .to be(response)
+      expect(http).to have_received(:get).with("/repos/shakacode/demo-app", headers)
+    end
+
+    it "warns without blocking readiness end-to-end from git origin through HTTP responses" do
+      _, status = Open3.capture2("git", "-C", playground.to_s, "init", "-q")
+      expect(status.success?).to be(true)
+      _, status = Open3.capture2(
+        "git", "-C", playground.to_s, "remote", "add", "origin", "https://github.com/shakacode/demo-app.git"
+      )
+      expect(status.success?).to be(true)
+
+      allow(service).to receive(:fetch_rubygems_versions).with("rails").and_return(["8.0.2.1"])
+      allow(service).to receive(:fetch_rubygems_versions).with("react_on_rails").and_return(["16.4.0"])
+      allow(service).to receive(:fetch_npm_versions).with("react-on-rails").and_return(["16.4.0"])
+
+      public_ok = build_http_response(Net::HTTPOK, body: JSON.generate({ "visibility" => "public" }))
+      allow(service).to receive(:http_get).and_return(public_ok)
+
+      expect(service.blockers?).to be(false)
+      expect(service.results.map(&:message).join("\n"))
+        .to include("cpflow workflows for public repository `shakacode/demo-app` use `pull_request_target`")
+        .and include("ignore this warning if the policy is already in place")
+    end
+  end
 end

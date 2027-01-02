@@ -34,12 +34,14 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     GithubFlowReadiness::Checks::Dockerfile,
     GithubFlowReadiness::Checks::SqliteProduction,
     GithubFlowReadiness::Checks::WorkflowVersions,
+    GithubFlowReadiness::Checks::PublicRepoWorkflowEvents,
     GithubFlowReadiness::Checks::GemSources,
     GithubFlowReadiness::Checks::GemExactPins,
     GithubFlowReadiness::Checks::NpmExactPins
   ].freeze
 
   PUBLIC_RUBYGEMS_REMOTE = "https://rubygems.org"
+  GITHUB_API_BASE = "https://api.github.com"
   REGISTRY_FETCH_THREADS = 8
   REGISTRY_FETCH_TIMEOUT_SECONDS = 60
 
@@ -182,6 +184,27 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   # Stubbed in specs; keep public.
   def fetch_npm_versions(name)
     fetch_with_cache(npm_versions_cache, name) { fetch_versions_from_npm(name) }
+  end
+
+  # Stubbed in specs; keep public.
+  def github_origin_repository
+    return @github_origin_repository if instance_variable_defined?(:@github_origin_repository)
+
+    @github_origin_repository = GithubFlowReadiness::PublicRepoWorkflows.origin_repository(root_path)
+  end
+
+  # Stubbed in specs; keep public. Uses an unauthenticated request because GitHub
+  # returns public repository metadata without credentials and returns 404 for private repos.
+  def fetch_github_repository_visibility(repo)
+    response = github_api_response("/repos/#{repo}")
+    return "rate_limited" if response.is_a?(Net::HTTPForbidden) || response.is_a?(Net::HTTPTooManyRequests)
+
+    data = parse_github_json_response(response)
+    return nil unless data.is_a?(Hash)
+    return data["visibility"] if data["visibility"].is_a?(String)
+    return nil unless [true, false].include?(data["private"])
+
+    data["private"] ? "private" : "public"
   end
 
   private
@@ -382,15 +405,52 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     name.gsub("/", "%2F")
   end
 
-  def http_get(uri)
+  def http_get(uri, headers: {})
     http = build_http_client(uri)
     http.use_ssl = uri.scheme == "https"
     http.open_timeout = 5
     http.read_timeout = 5
-    http.get(uri.request_uri)
+    headers.empty? ? http.get(uri.request_uri) : http.get(uri.request_uri, headers)
   rescue StandardError => e
     warn "github_flow_readiness: HTTP GET #{uri} failed: #{e.class}: #{e.message}" if ENV["CPFLOW_DEBUG"]
     nil
+  end
+
+  def github_api_response(path)
+    uri = URI("#{GITHUB_API_BASE}#{path}")
+    headers = github_api_headers
+    response = http_get(uri, headers: headers)
+    return response unless response.is_a?(Net::HTTPRedirection)
+
+    redirect_uri = safe_github_redirect_uri(uri, response["location"])
+    redirect_uri ? http_get(redirect_uri, headers: headers) : nil
+  rescue URI::InvalidURIError
+    nil
+  end
+
+  def safe_github_redirect_uri(base_uri, location)
+    return nil if location.to_s.strip.empty?
+
+    target = URI.join(base_uri, location.strip)
+    target if target.scheme == "https" && target.host&.casecmp?("api.github.com")
+  rescue URI::InvalidURIError
+    nil
+  end
+
+  def parse_github_json_response(response)
+    return nil unless response.is_a?(Net::HTTPSuccess)
+
+    JSON.parse(response.body)
+  rescue JSON::ParserError
+    nil
+  end
+
+  def github_api_headers
+    {
+      "Accept" => "application/vnd.github+json",
+      "X-GitHub-Api-Version" => "2022-11-28",
+      "User-Agent" => "cpflow/#{Cpflow::VERSION}"
+    }
   end
 
   def build_http_client(uri)
