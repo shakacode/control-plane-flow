@@ -182,8 +182,9 @@ class TransportTests(unittest.TestCase):
     def test_only_an_absent_or_brief_failure_is_distinguished(self):
         lock = MODULE.DeploymentLock("sample-staging", "sample-review-42", "github:one", "unused")
         errors = {code: urllib.error.HTTPError("https://api.cpln.io", code, "", {}, io.BytesIO())
-                  for code in (403, 404, 429, 502)}
-        expected = [(errors[403], MODULE.LockError), (errors[404], MODULE.NotFound), (errors[429], MODULE.Transient),
+                  for code in (403, 404, 408, 429, 502)}
+        expected = [(errors[403], MODULE.LockError), (errors[404], MODULE.NotFound),
+                    (errors[408], MODULE.Transient), (errors[429], MODULE.Transient),
                     (errors[502], MODULE.Transient), (urllib.error.URLError("reset"), MODULE.Transient),
                     (IncompleteRead(b"{"), MODULE.Transient)]
         with patch.dict("os.environ", {"CPLN_TOKEN": "token"}), \

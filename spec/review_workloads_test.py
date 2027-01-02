@@ -1,15 +1,19 @@
 """Exercise the locked cleanup and deploy protocol without a live organization."""
 
 from copy import deepcopy
+import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import urllib.error
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
+import deployment_lock
 import review_workloads
-from deployment_lock import NotFound, Transient
+from deployment_lock import DeploymentLock, NotFound, Transient
 from review_workloads import LockError, MARKER, Pending, ReviewWorkloads, ready_version
 
 
@@ -291,6 +295,155 @@ class ReviewTests(unittest.TestCase):
                 self.image_details = bad_details
                 with self.assertRaisesRegex(Pending, "digest"):
                     self.verify()
+
+    @patch("review_workloads.time.sleep")
+    def test_preflight_retries_transient_reads_and_fails_after_exhaustion(self, sleep):
+        self.app.preflight(self.roles, "stop")
+
+        # One transient failure on workload read, app read, listing read, or lock read succeeds.
+        failures = {"web": [Transient("HTTP 502")], "app": [Transient("HTTP 429")], "list": [Transient("HTTP 503")]}
+        send = self.request
+
+        def flaky(method, path, body=None):
+            if method == "GET":
+                if path.endswith("/web") and failures["web"]:
+                    raise failures["web"].pop(0)
+                if path == self.app.path.removesuffix("/workload") and failures["app"]:
+                    raise failures["app"].pop(0)
+                if path == self.app.path and failures["list"]:
+                    raise failures["list"].pop(0)
+            return send(method, path, body)
+
+        self.lock.request.side_effect = flaky
+        self.lock.verify.side_effect = [Transient("HTTP 408"), None, Transient("HTTP 502"), None, None]
+        self.app.preflight([*self.roles, "new"], "resume")
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 2, 2, 2, 2])
+        self.assertEqual(self.writes, self.roles * 2)
+
+        # Two transient failures on a read during check succeed with (2, 5) delays.
+        sleep.reset_mock()
+        check_failures = [Transient("HTTP 502"), Transient("timeout")]
+
+        def flaky_check(method, path, body=None):
+            if method == "GET" and path.endswith("/cache") and check_failures:
+                raise check_failures.pop(0)
+            return send(method, path, body)
+
+        self.lock.request.side_effect = flaky_check
+        self.lock.verify.side_effect = [Transient("HTTP 503"), None]
+        self.app.preflight(self.roles, "check")
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 2, 5])
+
+        # Repeated transient failures still fail closed without writing.
+        self.writes.clear()
+        for label, setup in (
+            ("workload", lambda: setattr(self.lock.request, "side_effect", Transient("HTTP 502"))),
+            ("lock", lambda: setattr(self.lock.verify, "side_effect", Transient("HTTP 502"))),
+        ):
+            with self.subTest(read=label):
+                sleep.reset_mock()
+                self.lock.request.side_effect = send
+                self.lock.verify.side_effect = None
+                setup()
+                with self.assertRaises(Transient):
+                    self.app.preflight(self.roles, "check")
+                self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 5])
+                self.assertFalse(self.writes)
+
+        # App read exhaustion during confirm_absent fails closed after (2, 5).
+        sleep.reset_mock()
+        self.lock.verify.side_effect = None
+
+        def fail_app(method, path, body=None):
+            if path == self.app.path.removesuffix("/workload"):
+                raise Transient("HTTP 503")
+            return send(method, path, body)
+
+        self.lock.request.side_effect = fail_app
+        with self.assertRaises(Transient):
+            self.app.preflight(["new"], "resume")
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [2, 5])
+
+        # Non-transient errors (NotFound, ownership change) fail immediately without sleeping.
+        sleep.reset_mock()
+        self.lock.request.side_effect = send
+        self.lock.verify.side_effect = LockError("ownership changed")
+        with self.assertRaisesRegex(LockError, "ownership changed"):
+            self.app.preflight(self.roles, "check")
+        sleep.assert_not_called()
+
+        self.lock.verify.side_effect = None
+        with self.assertRaisesRegex(NotFound, "new: workload not found"):
+            self.app.preflight(["new"], "check")
+        sleep.assert_not_called()
+
+    @patch("review_workloads.time.sleep")
+    def test_failed_patch_is_sent_only_once(self, sleep):
+        self.app.preflight(self.roles, "stop")
+        patch_calls = 0
+        send = self.request
+
+        def fail_patch(method, path, body=None):
+            nonlocal patch_calls
+            if method == "PATCH":
+                patch_calls += 1
+                raise Transient("HTTP 502")
+            return send(method, path, body)
+
+        self.lock.request.side_effect = fail_patch
+        with self.assertRaises(Transient):
+            self.app.preflight(self.roles, "resume")
+        self.assertEqual(patch_calls, 1)
+        self.assertTrue(self.app.write_started)
+        sleep.assert_not_called()
+
+    @patch("review_workloads.time.sleep")
+    def test_wait_retries_http_408_on_lock_read_and_keeps_404_and_owner_changes_immediate(self, sleep):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / "lock.json"
+            receipt.write_text(json.dumps({"org": "example", "app": "preview-42", "owner": "me", "id": "lock-1"}))
+            real_lock = DeploymentLock("example", "preview-42", "me", receipt)
+            workloads = ReviewWorkloads(real_lock)
+            valid_lock = {"id": "lock-1", "tags": {"cpflow/app": "preview-42", "cpflow/deploy-owner": "me"}}
+
+            class Response:
+                def __init__(self, payload):
+                    self.status = 200
+                    self.payload = io.BytesIO(json.dumps(payload).encode())
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return self.payload.read()
+
+            with patch.dict("os.environ", {"CPLN_TOKEN": "token"}), \
+                    patch.object(deployment_lock.urllib.request, "build_opener") as build:
+                build.return_value.open.side_effect = [
+                    urllib.error.HTTPError("https://api.cpln.io", 408, "", {}, io.BytesIO()),
+                    Response(valid_lock),
+                    Response(valid_lock),
+                ]
+                workloads.wait("west", {"web": "web"}, self.roles, IMAGE)
+                self.assertEqual([call.args[0] for call in sleep.call_args_list], [10])
+
+                # 404 and ownership changes still fail immediately without sleeping.
+                sleep.reset_mock()
+                build.return_value.open.side_effect = urllib.error.HTTPError(
+                    "https://api.cpln.io", 404, "", {}, io.BytesIO()
+                )
+                with self.assertRaises(NotFound):
+                    workloads.wait("west", {"web": "web"}, self.roles, IMAGE)
+                sleep.assert_not_called()
+
+                stolen = {"id": "lock-1", "tags": {"cpflow/app": "preview-42", "cpflow/deploy-owner": "other"}}
+                build.return_value.open.side_effect = [Response(stolen)]
+                with self.assertRaisesRegex(LockError, "ownership changed"):
+                    workloads.wait("west", {"web": "web"}, self.roles, IMAGE)
+                sleep.assert_not_called()
 
     @patch("review_workloads.time.sleep")
     def test_partial_replica_timeout(self, sleep):

@@ -1031,8 +1031,9 @@ pull request branch with the workload's template and its `controlplane.yml`
 entries, including `setup_app_templates`, and then redeploy. If the rollout
 policy lists the workload, a redeploy without them fails before the deploy step
 and retains the lock.
-Cleanup checks configuration before locking. If the age lookup fails, or the
-stop helper fails before its first write, it releases the verified lock. Once a
+Cleanup checks configuration before locking. If the age lookup fails, the stop
+helper cannot start, or the stop helper fails before its first write, it
+releases the verified lock. Once a
 write may have started, a failure retains the lock. The sweep continues with the next app
 and reports failures at the end. Match the owner printed in the cleanup log
 against the retained lock before following the recovery procedure above.
@@ -1069,7 +1070,12 @@ existing app has nothing to resume, so a pull request can add one through its te
 must exist before the deploy step. Both cleanup and
 deployment reject regional suspension overrides in `spec.localOptions`.
 The job repeats that resume step just before template refresh. Before deployment,
-including after a fresh setup, it rejects any suspension. After the existing endpoint check, the job uses
+including after a fresh setup, it rejects any suspension. During `resume`, `check`,
+and cleanup `stop`, brief Control Plane API failures (HTTP 408, 429, or 5xx,
+timeouts, or truncated responses) on lock, app, or workload reads are retried up
+to twice after 2 and 5 seconds; repeated failures still fail closed and retain
+the lock, while `404`, lock-ownership errors, and `PATCH` writes are never
+retried. After the existing endpoint check, the job uses
 the Control Plane CLI to verify a single current regional rollout,
 fully ready replicas, drained older versions and configured and running images.
 The check tries up to twelve times with a five-minute outer timeout. Brief API

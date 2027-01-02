@@ -62,7 +62,7 @@ class DeploymentLock:
                 return json.load(response) if method in ("GET", "PATCH") else None
         except urllib.error.HTTPError as error:
             kind = (NotFound if error.code == 404
-                    else Transient if error.code == 429 or error.code >= 500 else LockError)
+                    else Transient if error.code in (408, 429) or error.code >= 500 else LockError)
             raise kind(f"Lock {method} returned HTTP {error.code}; lock may be held or inaccessible.") from None
         except (OSError, ValueError, HTTPException):
             raise Transient(f"Lock {method} did not complete reliably; retain any existing lock.") from None

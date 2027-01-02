@@ -7,6 +7,8 @@ require "tmpdir"
 # Reuse the same mutex, receipt format and API as the deploy runners.
 class ReviewCleanup
   class Failure < RuntimeError; end
+  class NotStarted < Failure; end
+  private_constant :NotStarted
 
   # review_workloads.py exits with this status when a stop fails before its first write.
   NOTHING_WRITTEN = 3
@@ -31,16 +33,21 @@ class ReviewCleanup
   end
 
   def stop(workloads)
+    policy = JSON.generate(images: workloads.to_h { |name| [name, name] })
     @stop_started = true
-    run("review_workloads", "stop", "--policy", JSON.generate(images: workloads.to_h { |name| [name, name] }))
-  rescue Failure
-    raise unless $CHILD_STATUS&.exitstatus == NOTHING_WRITTEN
+    run("review_workloads", "stop", "--policy", policy)
+  rescue Failure, SystemCallError => e
+    raise unless stop_wrote_nothing?(e)
 
     @stop_started = false
     raise Failure, "Review cleanup changed nothing for #{@app}. Fix the reported problem before retrying."
   end
 
   private
+
+  def stop_wrote_nothing?(error)
+    error.is_a?(NotStarted) || error.is_a?(SystemCallError) || $CHILD_STATUS&.exitstatus == NOTHING_WRITTEN
+  end
 
   def inspect_and_stop
     @stop_started = false
@@ -52,8 +59,10 @@ class ReviewCleanup
   end
 
   def run(script, operation, *extra)
-    return if system("python3", "-B", File.join(SCRIPTS, "#{script}.py"), operation, *@args, *extra)
+    result = system("python3", "-B", File.join(SCRIPTS, "#{script}.py"), operation, *@args, *extra)
+    return if result
 
-    raise Failure, "Review cleanup failed for #{@app}. Inspect the deployment lock before retrying."
+    error_class = result.nil? ? NotStarted : Failure
+    raise error_class, "Review cleanup failed for #{@app}. Inspect the deployment lock before retrying."
   end
 end
