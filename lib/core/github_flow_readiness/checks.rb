@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "public_repo_policy"
+
 module GithubFlowReadiness
   Result = Struct.new(:status, :message, keyword_init: true)
 
@@ -149,6 +151,78 @@ module GithubFlowReadiness
 
       def list(workflows)
         workflows.map { |name, version| "#{name} (#{version})" }.join(", ")
+      end
+    end
+
+    class PublicRepoWorkflowEvents < Base
+      def call
+        affected = PublicRepoPolicy.affected_workflows(root_path)
+        return nil if affected.empty?
+
+        repo = service.github_origin_repository
+        return nil unless repo && service.fetch_github_repository_visibility(repo) == "public"
+
+        policies = service.fetch_github_actions_policies(repo)
+        return unreadable_policies_warning(repo, affected.keys) if policies.nil?
+
+        results_for_evaluation(repo, affected.keys, PublicRepoPolicy.evaluate_policies(policies, affected))
+      end
+
+      private
+
+      def results_for_evaluation(repo, workflow_paths, evaluation)
+        missing_prt = evaluation[:missing_pull_request_target]
+        missing_other = evaluation[:missing_other_events]
+        return passing_result(repo, workflow_paths) if missing_prt.empty? && missing_other.empty?
+
+        [
+          missing_prt_warning(repo, missing_prt),
+          missing_other_events_warning(repo, missing_other)
+        ].compact
+      end
+
+      def passing_result(repo, workflow_paths)
+        pass(
+          "Public repository `#{repo}` has an active Actions policy allowing `pull_request_target` " \
+          "for #{format_workflow_names(workflow_paths)}."
+        )
+      end
+
+      def unreadable_policies_warning(repo, workflow_paths)
+        warn_result(
+          "Public repository `#{repo}` uses `pull_request_target` in #{format_workflow_names(workflow_paths)}, " \
+          "and repository Actions policies could not be inspected with current permissions. GitHub blocks " \
+          "`pull_request_target` by default in public repositories; ensure an active Actions policy allows " \
+          "those workflows and their events. See #{PublicRepoPolicy::DOCS_URL}."
+        )
+      end
+
+      def missing_prt_warning(repo, workflow_paths)
+        return nil if workflow_paths.empty?
+
+        warn_result(
+          "Public repository `#{repo}` has no active repository Actions policy allowing `pull_request_target` " \
+          "for #{format_workflow_names(workflow_paths)} (organization-level policies are not checked). " \
+          "GitHub blocks `pull_request_target` by default in public repositories; see #{PublicRepoPolicy::DOCS_URL}."
+        )
+      end
+
+      def missing_other_events_warning(repo, missing_other)
+        return nil if missing_other.empty?
+
+        details = missing_other.map do |path, events|
+          "`#{File.basename(path)}` (#{events.map { |event| "`#{event}`" }.join(', ')})"
+        end.join("; ")
+
+        warn_result(
+          "Public repository `#{repo}` has an Actions policy allowing `pull_request_target` that omits " \
+          "other events used by #{details}. Because `restrict_action_events` is an allowlist, include every " \
+          "event those workflows use; see #{PublicRepoPolicy::DOCS_URL}."
+        )
+      end
+
+      def format_workflow_names(workflow_paths)
+        format_path_list(workflow_paths.map { |path| File.basename(path) })
       end
     end
 

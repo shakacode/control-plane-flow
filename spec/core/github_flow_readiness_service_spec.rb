@@ -473,4 +473,73 @@ describe GithubFlowReadinessService do
     expect(http).to have_received(:read_timeout=).with(5)
     expect(http).to have_received(:get).with("/api/v1/versions/rails.json")
   end
+
+  describe "GitHub repository visibility and Actions policy lookups" do
+    it "reads repository visibility from the GitHub API" do
+      allow(service).to receive(:github_api_get)
+        .with("/repos/shakacode/demo-app")
+        .and_return({ "visibility" => "public", "private" => false })
+
+      expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("public")
+    end
+
+    it "falls back to the private boolean when visibility is omitted" do
+      allow(service).to receive(:github_api_get)
+        .with("/repos/shakacode/demo-app")
+        .and_return({ "private" => true })
+
+      expect(service.fetch_github_repository_visibility("shakacode/demo-app")).to eq("private")
+    end
+
+    it "fetches full details only for active repository Actions policies" do
+      allow(service).to receive(:github_api_token).and_return("test-token")
+      allow(service).to receive(:github_api_get)
+        .with("/repos/shakacode/demo-app/actions/policies?per_page=100&page=1")
+        .and_return(
+          {
+            "total_count" => 2,
+            "policies" => [
+              { "id" => 10, "enforcement" => "active" },
+              { "id" => 11, "enforcement" => "evaluate" }
+            ]
+          }
+        )
+      allow(service).to receive(:github_api_get)
+        .with("/repos/shakacode/demo-app/actions/policies/10")
+        .and_return({ "id" => 10, "enforcement" => "active", "rules" => [] })
+
+      expect(service.fetch_github_actions_policies("shakacode/demo-app"))
+        .to eq([{ "id" => 10, "enforcement" => "active", "rules" => [] }])
+    end
+
+    it "returns nil for Actions policies when unauthenticated or unreadable" do
+      allow(service).to receive(:github_api_token).and_return(nil)
+
+      expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
+    end
+
+    it "returns nil when Actions policies exceed the pagination limit" do
+      allow(service).to receive_messages(
+        github_api_token: "test-token",
+        github_api_get: { "total_count" => 999, "policies" => [{ "id" => 1, "enforcement" => "active" }] }
+      )
+
+      expect(service.fetch_github_actions_policies("shakacode/demo-app")).to be_nil
+    end
+
+    it "warns without blocking readiness when a public repo lacks an Actions policy" do
+      allow(service).to receive(:fetch_rubygems_versions).with("rails").and_return(["8.0.2.1"])
+      allow(service).to receive(:fetch_rubygems_versions).with("react_on_rails").and_return(["16.4.0"])
+      allow(service).to receive(:fetch_npm_versions).with("react-on-rails").and_return(["16.4.0"])
+      allow(service).to receive_messages(
+        github_origin_repository: "shakacode/demo-app",
+        fetch_github_repository_visibility: "public",
+        fetch_github_actions_policies: []
+      )
+
+      expect(service.blockers?).to be(false)
+      expect(service.results.map(&:message).join("\n"))
+        .to include("has no active repository Actions policy allowing `pull_request_target`")
+    end
+  end
 end

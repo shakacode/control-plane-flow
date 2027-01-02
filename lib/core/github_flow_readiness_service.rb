@@ -34,12 +34,15 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     GithubFlowReadiness::Checks::Dockerfile,
     GithubFlowReadiness::Checks::SqliteProduction,
     GithubFlowReadiness::Checks::WorkflowVersions,
+    GithubFlowReadiness::Checks::PublicRepoWorkflowEvents,
     GithubFlowReadiness::Checks::GemSources,
     GithubFlowReadiness::Checks::GemExactPins,
     GithubFlowReadiness::Checks::NpmExactPins
   ].freeze
 
   PUBLIC_RUBYGEMS_REMOTE = "https://rubygems.org"
+  GITHUB_API_BASE = "https://api.github.com"
+  GITHUB_POLICY_MAX_PAGES = 5
   REGISTRY_FETCH_THREADS = 8
   REGISTRY_FETCH_TIMEOUT_SECONDS = 60
 
@@ -182,6 +185,35 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
   # Stubbed in specs; keep public.
   def fetch_npm_versions(name)
     fetch_with_cache(npm_versions_cache, name) { fetch_versions_from_npm(name) }
+  end
+
+  # Stubbed in specs; keep public.
+  def github_origin_repository
+    return @github_origin_repository if instance_variable_defined?(:@github_origin_repository)
+
+    @github_origin_repository = GithubFlowReadiness::PublicRepoPolicy.origin_repository(root_path)
+  end
+
+  # Stubbed in specs; keep public.
+  def fetch_github_repository_visibility(repo)
+    data = github_api_get("/repos/#{repo}")
+    return nil unless data.is_a?(Hash)
+    return data["visibility"] if data["visibility"].is_a?(String)
+    return nil unless [true, false].include?(data["private"])
+
+    data["private"] ? "private" : "public"
+  end
+
+  # Stubbed in specs; keep public. Returns full policy hashes for active policies,
+  # or nil when repository Actions policies cannot be read with current permissions.
+  def fetch_github_actions_policies(repo)
+    return nil unless github_api_token
+
+    summaries = fetch_github_actions_policy_summaries(repo)
+    return nil unless summaries
+
+    active = summaries.select { |policy| policy.is_a?(Hash) && policy["enforcement"] == "active" }
+    fetch_github_actions_policy_details(repo, active)
   end
 
   private
@@ -382,15 +414,91 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     name.gsub("/", "%2F")
   end
 
-  def http_get(uri)
+  def http_get(uri, headers: {})
     http = build_http_client(uri)
     http.use_ssl = uri.scheme == "https"
     http.open_timeout = 5
     http.read_timeout = 5
-    http.get(uri.request_uri)
+    headers.empty? ? http.get(uri.request_uri) : http.get(uri.request_uri, headers)
   rescue StandardError => e
     warn "github_flow_readiness: HTTP GET #{uri} failed: #{e.class}: #{e.message}" if ENV["CPFLOW_DEBUG"]
     nil
+  end
+
+  def github_api_get(path)
+    uri = URI("#{GITHUB_API_BASE}#{path}")
+    response = http_get(uri, headers: github_api_headers)
+    return nil unless response.is_a?(Net::HTTPSuccess)
+
+    JSON.parse(response.body)
+  rescue JSON::ParserError, URI::InvalidURIError
+    nil
+  end
+
+  def github_api_headers
+    headers = {
+      "Accept" => "application/vnd.github+json",
+      "X-GitHub-Api-Version" => "2022-11-28",
+      "User-Agent" => "cpflow/#{Cpflow::VERSION}"
+    }
+    token = github_api_token
+    headers["Authorization"] = "Bearer #{token}" if token
+    headers
+  end
+
+  def github_api_token
+    return @github_api_token if instance_variable_defined?(:@github_api_token)
+
+    @github_api_token = resolve_github_api_token
+  end
+
+  def resolve_github_api_token
+    env_github_api_token || gh_cli_auth_token
+  end
+
+  def env_github_api_token
+    %w[GH_TOKEN GITHUB_TOKEN].each do |env_var|
+      token = ENV.fetch(env_var, "").strip
+      return token unless token.empty?
+    end
+    nil
+  end
+
+  def gh_cli_auth_token
+    stdout, status = Open3.capture2(
+      { "GH_PROMPT_DISABLED" => "1" },
+      "gh", "auth", "token", "--hostname", "github.com",
+      stdin_data: "", err: File::NULL
+    )
+    token = stdout.strip
+    status.success? && !token.empty? ? token : nil
+  rescue Errno::ENOENT
+    nil
+  end
+
+  def fetch_github_actions_policy_summaries(repo)
+    summaries = []
+    1.upto(GITHUB_POLICY_MAX_PAGES) do |page|
+      data = github_api_get("/repos/#{repo}/actions/policies?per_page=100&page=#{page}")
+      return nil unless data.is_a?(Hash) && data["policies"].is_a?(Array)
+
+      summaries.concat(data["policies"])
+      total = data["total_count"].to_i
+      return summaries if data["policies"].empty? || summaries.length >= total
+    end
+    nil
+  end
+
+  def fetch_github_actions_policy_details(repo, active_summaries)
+    active_summaries.each_with_object([]) do |summary, details|
+      policy_id = summary["id"]
+      return nil unless policy_id.is_a?(Integer) && policy_id.positive?
+
+      detail = github_api_get("/repos/#{repo}/actions/policies/#{policy_id}")
+      return nil unless detail.is_a?(Hash)
+
+      details << detail
+    end
   end
 
   def build_http_client(uri)
