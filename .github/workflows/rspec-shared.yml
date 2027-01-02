@@ -88,6 +88,14 @@ jobs:
             fi
 
             echo "CPLN_TOKEN_CI is not set; running credential-free offline unit specs."
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              {
+                echo "### Credential-free offline test run"
+                echo ""
+                echo "\`CPLN_TOKEN_CI\` is unavailable on this run, so \`Setup Control Plane tools\` was skipped and only the credential-free offline unit specs ran."
+                echo "Live Control Plane integration specs and the 84% full-suite coverage floor were not executed."
+              } >> "${GITHUB_STEP_SUMMARY}"
+            fi
             export CPLN_ORG=""
 
             if [[ -n "${RSPEC_SPEC_PATHS}" ]]; then
