@@ -84,9 +84,23 @@ class ReviewWorkloads:
         self.write_started = False
         self.path = f"/org/{lock.org}/gvc/{lock.app}/workload"
 
+    def retry_read(self, operation):
+        for delay in (2, 5):
+            try:
+                return operation()
+            except Transient:
+                time.sleep(delay)
+        return operation()
+
+    def get(self, path):
+        return self.retry_read(lambda: self.lock.request("GET", path))
+
+    def verify_lock(self):
+        return self.retry_read(self.lock.verify)
+
     def read(self, role):
         try:
-            row = self.lock.request("GET", f"{self.path}/{name(role)}")
+            row = self.get(f"{self.path}/{name(role)}")
         except NotFound:
             raise NotFound(f"{role}: workload not found.") from None
         if row.get("name") != role:
@@ -97,8 +111,8 @@ class ReviewWorkloads:
     def confirm_absent(self, role):
         # A 404 alone can come from a proxy, and the list is empty when the app itself is gone.
         try:
-            app = self.lock.request("GET", self.path.removesuffix("/workload"))
-            listing = self.lock.request("GET", self.path)
+            app = self.get(self.path.removesuffix("/workload"))
+            listing = self.get(self.path)
             complete = isinstance(listing["items"], list) and not any(
                 link["rel"] == "next" for link in listing.get("links", []))
             if app["name"] == self.lock.app and complete and role not in [item["name"] for item in listing["items"]]:
@@ -111,7 +125,7 @@ class ReviewWorkloads:
         # Write the attribution and suspension together. A later edit, including
         # a resume followed by a manual stop, invalidates this generation.
         marker = stamp(row, 1) if stop else "resumed"
-        self.lock.verify()
+        self.verify_lock()
         current = self.read(role)
         if (stamp(current) != stamp(row) or suspended(current) != suspended(row)
                 or current.get("tags", {}).get(MARKER) != row.get("tags", {}).get(MARKER)):
@@ -125,7 +139,7 @@ class ReviewWorkloads:
             raise LockError(f"{role}: unexpected update. Inspect the workload and lock.")
 
     def preflight(self, roles, operation):
-        self.lock.verify()
+        self.verify_lock()
         changes = {}
         for role in roles:
             try:

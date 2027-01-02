@@ -31,11 +31,55 @@ RSpec.describe ReviewCleanup do
     expect(cleanup).to have_received(:system).twice
   end
 
+  it "does not release when a running stop helper is terminated by a signal" do
+    calls = []
+    allow(cleanup).to receive(:system) do |*args|
+      calls << args[3]
+      args[3] == "stop" ? Kernel.system("sh", "-c", "kill -TERM $$") : true
+    end
+    expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/Inspect the deployment lock/)
+    expect(calls).to eq(%w[acquire stop])
+  end
+
+  it "does not release when cleanup is interrupted while the stop helper is running" do
+    calls = []
+    allow(cleanup).to receive(:system) do |*args|
+      calls << args[3]
+      raise Interrupt if args[3] == "stop"
+
+      true
+    end
+    expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(Interrupt)
+    expect(calls).to eq(%w[acquire stop])
+  end
+
   it "releases its lock when a failed stop wrote nothing" do
     calls = []
     allow(cleanup).to receive(:system) do |*args|
       calls << args[3]
       args[3] == "stop" ? Kernel.system("exit #{described_class::NOTHING_WRITTEN}") : true
+    end
+    expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/changed nothing/)
+    expect(calls).to eq(%w[acquire stop release])
+  end
+
+  it "releases its lock when the stop helper cannot start" do
+    calls = []
+    allow(cleanup).to receive(:system) do |*args|
+      calls << args[3]
+      args[3] == "stop" ? Kernel.system("/nonexistent-cpflow-stop-helper") : true
+    end
+    expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/changed nothing/)
+    expect(calls).to eq(%w[acquire stop release])
+  end
+
+  it "releases its lock when starting the stop helper raises a system call error" do
+    calls = []
+    allow(cleanup).to receive(:system) do |*args|
+      calls << args[3]
+      raise Errno::EAGAIN if args[3] == "stop"
+
+      true
     end
     expect { cleanup.with_lock { |locked| locked.stop(["web"]) } }.to raise_error(/changed nothing/)
     expect(calls).to eq(%w[acquire stop release])
