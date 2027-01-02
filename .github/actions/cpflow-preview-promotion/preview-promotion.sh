@@ -19,6 +19,19 @@ if [[ "$staging_image" == *$'\n'* || "$staging_image" == *$'\r'* ]] || ! [[ "$st
   echo "::error::The deployed staging image must include a full lowercase commit SHA suffix."
   exit 1
 fi
+if [[ "$staging_image" == *@* ]]; then
+  if ! [[ "${staging_image#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "::error::The deployed staging image '$staging_image' has an invalid digest."
+    exit 1
+  fi
+else
+  if ! staging_digest="$(cpln image get "$staging_image" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
+    ! [[ "$staging_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "::error::Could not read the digest of staging image '$staging_image'."
+    exit 1
+  fi
+  staging_image="${staging_image}@${staging_digest}"
+fi
 echo "staging_image=$staging_image" >> "$GITHUB_OUTPUT"
 {
   echo "## Commits ready for production"

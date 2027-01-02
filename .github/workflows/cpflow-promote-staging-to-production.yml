@@ -526,7 +526,23 @@ jobs:
             echo "::error::The production primary workload differs from the preview. Set PRIMARY_WORKLOAD as a repository variable shared by both jobs and rerun."
             exit 1
           fi
-          if [[ -z "$PREVIEW_IMAGE" || "$CURRENT_STAGING_IMAGE" != "$PREVIEW_IMAGE" ]]; then
+          if [[ -z "$PREVIEW_IMAGE" ]]; then
+            echo "::error::Staging changed since the preview. Rerun promotion and review the new comparison."
+            exit 1
+          fi
+          preview_tag="${PREVIEW_IMAGE%%@*}"
+          preview_digest="${PREVIEW_IMAGE#*@}"
+          if [[ "$PREVIEW_IMAGE" == *$'\n'* || "$PREVIEW_IMAGE" == *$'\r'* || "$PREVIEW_IMAGE" != *@* || -z "$preview_tag" ]] ||
+            ! [[ "$preview_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Preview staging image is not pinned to a digest. Rerun promotion and review the new comparison."
+            exit 1
+          fi
+          if [[ "$CURRENT_STAGING_IMAGE" == *@* ]]; then
+            if [[ "$CURRENT_STAGING_IMAGE" != "$PREVIEW_IMAGE" ]]; then
+              echo "::error::Staging changed since the preview. Rerun promotion and review the new comparison."
+              exit 1
+            fi
+          elif [[ "$CURRENT_STAGING_IMAGE" != "$preview_tag" ]]; then
             echo "::error::Staging changed since the preview. Rerun promotion and review the new comparison."
             exit 1
           fi
@@ -537,32 +553,44 @@ jobs:
             exit 1
           fi
 
-          printf 'post_deploy_hook_present=%s\n' "$POST_DEPLOY_HOOK_PRESENT" >> "$GITHUB_OUTPUT"
-
-          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" || "$POST_DEPLOY_HOOK_PRESENT" == "true" ]]; then
-            if ! rollback_cpln="$(type -P cpln)" || [[ "$rollback_cpln" != /* || ! -x "$rollback_cpln" ]]; then
-              echo "::error::Could not resolve the installed Control Plane CLI for rollback."
-              exit 1
-            fi
-            printf 'rollback_cpln=%s\n' "$rollback_cpln" >> "$GITHUB_OUTPUT"
-          fi
-
-          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" ]]; then
-            if ! promotion_cpflow="$(type -P cpflow)" || [[ "$promotion_cpflow" != /* || ! -x "$promotion_cpflow" ]]; then
-              echo "::error::Could not resolve the installed cpflow CLI."
-              exit 1
-            fi
-            printf 'promotion_cpflow=%s\n' "$promotion_cpflow" >> "$GITHUB_OUTPUT"
-          fi
-
           if [[ "$CURRENT_STAGING_IMAGE" != *@* ]]; then
             if ! staging_digest="$(CPLN_TOKEN="$CPLN_TOKEN_STAGING" cpln image get "$CURRENT_STAGING_IMAGE" --org "$CPLN_ORG_STAGING" -o json | jq -r '.digest // empty')" ||
               ! [[ "$staging_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::Could not read the digest of staging image '$CURRENT_STAGING_IMAGE'."
               exit 1
             fi
-            printf 'pinned_staging_image=%s@%s\n' "$CURRENT_STAGING_IMAGE" "$staging_digest" >> "$GITHUB_OUTPUT"
+            if [[ "$staging_digest" != "$preview_digest" ]]; then
+              echo "::error::Staging changed since the preview: image '${CURRENT_STAGING_IMAGE}' now resolves to '${staging_digest}' instead of '${preview_digest}'. Rerun promotion and review the new comparison."
+              exit 1
+            fi
           fi
+
+          rollback_cpln=""
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" || "$POST_DEPLOY_HOOK_PRESENT" == "true" ]]; then
+            if ! rollback_cpln="$(type -P cpln)" || [[ "$rollback_cpln" != /* || ! -x "$rollback_cpln" ]]; then
+              echo "::error::Could not resolve the installed Control Plane CLI for rollback."
+              exit 1
+            fi
+          fi
+
+          promotion_cpflow=""
+          if [[ "${PRE_DEPLOY_HOOK_PRESENT:-false}" == "true" ]]; then
+            if ! promotion_cpflow="$(type -P cpflow)" || [[ "$promotion_cpflow" != /* || ! -x "$promotion_cpflow" ]]; then
+              echo "::error::Could not resolve the installed cpflow CLI."
+              exit 1
+            fi
+          fi
+
+          {
+            printf 'post_deploy_hook_present=%s\n' "$POST_DEPLOY_HOOK_PRESENT"
+            if [[ -n "$rollback_cpln" ]]; then
+              printf 'rollback_cpln=%s\n' "$rollback_cpln"
+            fi
+            if [[ -n "$promotion_cpflow" ]]; then
+              printf 'promotion_cpflow=%s\n' "$promotion_cpflow"
+            fi
+            printf 'pinned_staging_image=%s\n' "$PREVIEW_IMAGE"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Run pre-deploy hook
         id: pre-deploy-hook
