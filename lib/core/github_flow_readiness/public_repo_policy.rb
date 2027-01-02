@@ -171,14 +171,25 @@ module GithubFlowReadiness
       end
 
       def policy_matches_path?(policy, workflow_path)
-        workflow_condition = policy.dig("conditions", "workflow_path")
-        return false unless workflow_condition.is_a?(Hash)
+        condition = workflow_path_condition(policy)
+        return condition if [true, false].include?(condition)
 
-        includes = Array(workflow_condition["include"]).grep(String)
-        excludes = Array(workflow_condition["exclude"]).grep(String)
+        includes = Array(condition["include"]).grep(String)
+        excludes = Array(condition["exclude"]).grep(String)
 
         includes.any? { |pattern| path_matches?(pattern, workflow_path) } &&
           excludes.none? { |pattern| path_matches?(pattern, workflow_path) }
+      end
+
+      def workflow_path_condition(policy)
+        conditions = policy["conditions"]
+        return true if conditions.nil?
+        return false unless conditions.is_a?(Hash)
+
+        workflow_condition = conditions["workflow_path"]
+        return true if workflow_condition.nil?
+
+        workflow_condition.is_a?(Hash) ? workflow_condition : false
       end
 
       def path_matches?(pattern, workflow_path)

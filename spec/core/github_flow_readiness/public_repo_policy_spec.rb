@@ -214,5 +214,64 @@ describe GithubFlowReadiness::PublicRepoPolicy do
         ".github/workflows/cpflow-delete-review-app.yml" => %w[issue_comment]
       )
     end
+
+    it "treats active policies omitting workflow_path as targeting all workflows" do
+      permissive = {
+        "enforcement" => "active",
+        "conditions" => {},
+        "rules" => [
+          {
+            "type" => "restrict_action_events",
+            "parameters" => { "allowed_events" => %w[pull_request_target issue_comment workflow_dispatch] }
+          }
+        ]
+      }
+
+      evaluation = described_class.evaluate_policies([permissive], affected_workflows)
+
+      expect(evaluation[:missing_pull_request_target]).to be_empty
+      expect(evaluation[:missing_other_events]).to be_empty
+    end
+
+    it "blocks when an active policy without workflow_path restricts events to push and pull_request" do
+      cpflow_policy = build_policy(
+        include_paths: [
+          ".github/workflows/cpflow-delete-review-app.yml",
+          ".github/workflows/cpflow-review-app-help.yml"
+        ],
+        allowed_events: %w[pull_request_target issue_comment workflow_dispatch]
+      )
+      restrictive_all_workflows = {
+        "enforcement" => "active",
+        "rules" => [
+          {
+            "type" => "restrict_action_events",
+            "parameters" => { "allowed_events" => %w[push pull_request] }
+          }
+        ]
+      }
+
+      evaluation = described_class.evaluate_policies([cpflow_policy, restrictive_all_workflows], affected_workflows)
+
+      expect(evaluation[:missing_pull_request_target]).to eq(affected_workflows.keys)
+      expect(evaluation[:missing_other_events]).to be_empty
+    end
+
+    it "rejects policies with malformed non-hash workflow_path conditions" do
+      malformed = {
+        "enforcement" => "active",
+        "conditions" => { "workflow_path" => "not-a-hash" },
+        "rules" => [
+          {
+            "type" => "restrict_action_events",
+            "parameters" => { "allowed_events" => %w[pull_request_target issue_comment workflow_dispatch] }
+          }
+        ]
+      }
+
+      evaluation = described_class.evaluate_policies([malformed], affected_workflows)
+
+      expect(evaluation[:missing_pull_request_target]).to eq(affected_workflows.keys)
+    end
   end
 end

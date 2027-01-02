@@ -196,7 +196,11 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
 
   # Stubbed in specs; keep public.
   def fetch_github_repository_visibility(repo)
-    data = github_api_get("/repos/#{repo}")
+    response = github_api_response("/repos/#{repo}")
+    if response.is_a?(Net::HTTPUnauthorized) && github_api_token
+      response = github_api_response("/repos/#{repo}", authenticated: false)
+    end
+    data = parse_github_json_response(response)
     return nil unless data.is_a?(Hash)
     return data["visibility"] if data["visibility"].is_a?(String)
     return nil unless [true, false].include?(data["private"])
@@ -425,23 +429,46 @@ class GithubFlowReadinessService # rubocop:disable Metrics/ClassLength
     nil
   end
 
-  def github_api_get(path)
-    uri = URI("#{GITHUB_API_BASE}#{path}")
-    response = http_get(uri, headers: github_api_headers)
-    return nil unless response.is_a?(Net::HTTPSuccess)
+  def github_api_get(path, authenticated: true)
+    parse_github_json_response(github_api_response(path, authenticated: authenticated))
+  end
 
-    JSON.parse(response.body)
-  rescue JSON::ParserError, URI::InvalidURIError
+  def github_api_response(path, authenticated: true)
+    uri = URI("#{GITHUB_API_BASE}#{path}")
+    headers = github_api_headers(authenticated: authenticated)
+    response = http_get(uri, headers: headers)
+    return response unless response.is_a?(Net::HTTPRedirection)
+
+    redirect_uri = safe_github_redirect_uri(uri, response["location"])
+    redirect_uri ? http_get(redirect_uri, headers: headers) : nil
+  rescue URI::InvalidURIError
     nil
   end
 
-  def github_api_headers
+  def safe_github_redirect_uri(base_uri, location)
+    return nil if location.to_s.strip.empty?
+
+    target = URI.join(base_uri, location.strip)
+    target if target.scheme == "https" && target.host&.casecmp?("api.github.com")
+  rescue URI::InvalidURIError
+    nil
+  end
+
+  def parse_github_json_response(response)
+    return nil unless response.is_a?(Net::HTTPSuccess)
+
+    JSON.parse(response.body)
+  rescue JSON::ParserError
+    nil
+  end
+
+  def github_api_headers(authenticated: true)
     headers = {
       "Accept" => "application/vnd.github+json",
       "X-GitHub-Api-Version" => "2022-11-28",
       "User-Agent" => "cpflow/#{Cpflow::VERSION}"
     }
-    token = github_api_token
+    token = authenticated ? github_api_token : nil
     headers["Authorization"] = "Bearer #{token}" if token
     headers
   end

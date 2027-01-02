@@ -132,7 +132,8 @@ describe GithubFlowReadiness::Checks do
       expect(result.message).to include(
         "shakacode/demo-app",
         "`cpflow-delete-review-app.yml`",
-        "`cpflow-review-app-help.yml`"
+        "`cpflow-review-app-help.yml`",
+        "organization-level policies are not checked"
       )
     end
 

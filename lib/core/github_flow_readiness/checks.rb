@@ -183,8 +183,8 @@ module GithubFlowReadiness
 
       def passing_result(repo, workflow_paths)
         pass(
-          "Public repository `#{repo}` has an active Actions policy allowing `pull_request_target` " \
-          "for #{format_workflow_names(workflow_paths)}."
+          "Public repository `#{repo}` has an active repository Actions policy allowing `pull_request_target` " \
+          "for #{format_workflow_names(workflow_paths)} (organization-level policies are not checked)."
         )
       end
 
